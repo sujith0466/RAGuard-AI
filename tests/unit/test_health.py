@@ -253,3 +253,52 @@ class TestHealthProbes:
             assert len(data["dependencies"]) == 5
         finally:
             client.app.dependency_overrides.clear()
+
+    def test_readiness_probe_external_llm_unhealthy_does_not_fail_ready(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """B7: Verify readiness probe remains 200 ready even when external LLM is unhealthy."""
+        async def mock_check_deps(detailed: bool = False):
+            return {
+                "postgresql": DependencyHealth(name="postgresql", status="healthy"),
+                "redis": DependencyHealth(name="redis", status="healthy"),
+                "qdrant": DependencyHealth(name="qdrant", status="healthy"),
+                "object_storage": DependencyHealth(name="object_storage", status="healthy"),
+                "llm_provider": DependencyHealth(name="llm_provider", status="unhealthy", error="OpenRouter down"),
+            }
+
+        monkeypatch.setattr(health_mod, "_check_dependencies", mock_check_deps)
+
+        response = client.get("/health/ready")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "ready"
+        assert data["provider_status"] == "unhealthy"
+        assert data["dependencies"]["postgresql"] == "healthy"
+        assert data["dependencies"]["llm_provider"] == "unhealthy"
+
+    @pytest.mark.asyncio
+    async def test_check_dependencies_detailed_flag_controls_llm_ping(self) -> None:
+        """B7: Verify live LLM health check is omitted when detailed=False and included when detailed=True."""
+        mock_llm = AsyncMock()
+        mock_llm.health_check = AsyncMock(return_value=True)
+
+        with patch("backend.ai.factory.create_llm_provider", return_value=mock_llm), \
+             patch("backend.database.engine.check_db_health", AsyncMock(return_value=True)), \
+             patch("backend.cache.client.check_cache_health", AsyncMock(return_value={"status": "healthy", "latency_ms": 1.0})), \
+             patch("backend.vector_db.client.check_vector_db_health", AsyncMock(return_value={"status": "healthy", "latency_ms": 1.0})), \
+             patch("backend.document.storage.utils.check_storage_health", AsyncMock(return_value={"status": "healthy", "latency_ms": 1.0})), \
+             patch("backend.modules.reliability.circuit_breaker.engine.CircuitBreakerEngine.check_state", AsyncMock(return_value=AsyncMock(value="CLOSED"))):
+
+            # detailed=False (/health/ready path)
+            deps_ready = await health_mod._check_dependencies(detailed=False)
+            assert mock_llm.health_check.await_count == 0
+            assert deps_ready["postgresql"].status == "healthy"
+            assert deps_ready["redis"].status == "healthy"
+            assert deps_ready["qdrant"].status == "healthy"
+            assert deps_ready["object_storage"].status == "healthy"
+
+            # detailed=True (/health/detailed path)
+            deps_detailed = await health_mod._check_dependencies(detailed=True)
+            assert mock_llm.health_check.await_count == 1
+            assert deps_detailed["llm_provider"].status == "healthy"

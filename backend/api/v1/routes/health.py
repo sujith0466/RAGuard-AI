@@ -242,7 +242,8 @@ async def _check_dependencies(detailed: bool = False) -> dict[str, DependencyHea
             provider_status = "healthy"
             llm_ok = True
 
-        if llm_ok and provider_status != "degraded":
+        # B7: Only perform live outbound external LLM health check in detailed admin diagnostic mode
+        if detailed and llm_ok and provider_status != "degraded":
             try:
                 llm: LLMProvider = create_llm_provider()
                 llm_ok = await llm.health_check()
@@ -344,12 +345,11 @@ async def readiness() -> JSONResponse:
             is_ready = False
             break
 
-    # AI provider circuit breaker aggregation
+    # B7: AI provider circuit breaker aggregation (informational telemetry, decoupled from traffic routing)
     llm_dep = deps_dict.get("llm_provider")
     provider_status = "healthy"
     if llm_dep:
         if llm_dep.status == "unhealthy":
-            is_ready = False
             provider_status = "unhealthy"
         elif llm_dep.status == "degraded":
             provider_status = "degraded"
