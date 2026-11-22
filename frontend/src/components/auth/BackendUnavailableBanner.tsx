@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { ServerCrash, RefreshCw } from 'lucide-react'
 import { useAuthStore } from '@/stores/authStore'
+import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { authService } from '@/services/auth/authService'
 import { Button } from '@/components/common/Button'
 import { PageTransition } from '@/components/layouts'
@@ -34,6 +35,13 @@ export function BackendUnavailableBanner() {
       // Synchronize backend profile
       const userContext = await authService.fetchBackendProfile()
       setAuth(userContext, activeToken)
+
+      // Rehydrate workspace store
+      if (userContext?.workspace_name || userContext?.tenant_id) {
+        await useWorkspaceStore.getState().fetchCurrentWorkspace()
+      } else {
+        useWorkspaceStore.getState().resetWorkspaceResolution()
+      }
     } catch (err: any) {
       if (err?.status === 401) {
         // Server definitively rejected token (revoked or expired)
