@@ -37,6 +37,9 @@ COPY backend/ ./backend/
 COPY alembic.ini .
 COPY pyproject.toml .
 
+# Precompile application bytecode for production runtime
+RUN python3 -m compileall -q /app/backend
+
 # Create non-root user
 RUN addgroup --system raguard && adduser --system --ingroup raguard raguard
 USER raguard
