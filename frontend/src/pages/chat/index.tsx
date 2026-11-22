@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback, memo } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
-import { Send, Mic, X, Check, User as UserIcon, ChevronRight, ChevronDown, ShieldCheck, Sparkles, FileText, Layers } from 'lucide-react'
+import { Send, Mic, X, Check, User as UserIcon, ChevronRight, ChevronDown, ShieldCheck, Sparkles, FileText, Layers, AlertTriangle } from 'lucide-react'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 
 import ReactMarkdown from 'react-markdown'
@@ -8,12 +8,15 @@ import remarkGfm from 'remark-gfm'
 
 import { useChatStore, ChatMessage } from '@/stores/chatStore'
 import { useAuthStore } from '@/stores/authStore'
+import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useToast } from '@/hooks/useToast'
 import { useVoiceInput } from '@/hooks/useVoiceInput'
 import { cn } from '@/utils/cn'
 
 import { Badge } from '@/components/common/Badge'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/common/Tooltip'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/common/Dialog'
+import { Button } from '@/components/common/Button'
 import { CitationBadge } from '@/components/chat/CitationBadge'
 import { CitationGrid } from '@/components/chat/CitationGrid'
 import { CodeBlock } from '@/components/chat/CodeBlock'
@@ -22,6 +25,51 @@ import { UserMessageActions } from '@/components/chat/UserMessageActions'
 import { AssistantMessageActions } from '@/components/chat/AssistantMessageActions'
 import { MessageEditInput } from '@/components/chat/MessageEditInput'
 import { ShareModal } from '@/components/chat/ShareModal'
+
+export interface DraftStorageKeyParams {
+  userId?: string | null
+  workspaceId?: string | null
+  sessionId?: string | null
+}
+
+export function getDraftStorageKey(params: DraftStorageKeyParams): string | null {
+  if (!params.userId || !params.workspaceId) {
+    return null
+  }
+  const sessionPart = params.sessionId || 'new'
+  return `raguard_chat_draft:${params.userId}:${params.workspaceId}:${sessionPart}`
+}
+
+export function getSessionDraft(key: string | null): string {
+  if (!key || typeof window === 'undefined') return ''
+  try {
+    return window.sessionStorage.getItem(key) || ''
+  } catch {
+    return ''
+  }
+}
+
+export function setSessionDraft(key: string | null, text: string): void {
+  if (!key || typeof window === 'undefined') return
+  try {
+    if (text) {
+      window.sessionStorage.setItem(key, text)
+    } else {
+      window.sessionStorage.removeItem(key)
+    }
+  } catch {
+    // ignore quota/security exceptions
+  }
+}
+
+export function clearSessionDraft(key: string | null): void {
+  if (!key || typeof window === 'undefined') return
+  try {
+    window.sessionStorage.removeItem(key)
+  } catch {
+    // ignore
+  }
+}
 
 export interface ParsedSSEEvent {
   eventType: string
@@ -119,6 +167,74 @@ export function AIChatPage() {
   const originalInputRef = useRef<string>('')
   const { toast } = useToast()
 
+  const user = useAuthStore(state => state.user)
+  const currentWorkspace = useWorkspaceStore(state => state.currentWorkspace)
+  const userId = user?.id || null
+  const workspaceId = currentWorkspace?.id || user?.tenant_id || null
+
+  const currentDraftKey = getDraftStorageKey({ userId, workspaceId, sessionId })
+  const draftKeyRef = useRef<string | null>(currentDraftKey)
+  draftKeyRef.current = currentDraftKey
+  const prevDraftKeyRef = useRef<string | null>(null)
+  const draftDebounceTimerRef = useRef<NodeJS.Timeout | null>(null)
+
+  const [unknownPersistenceDraft, setUnknownPersistenceDraft] = useState<string | null>(null)
+  const currentStreamTokenRef = useRef<string | null>(null)
+
+  const [pendingRewind, setPendingRewind] = useState<{
+    messageId: string
+    newText: string
+    deletedCount: number
+  } | null>(null)
+
+  // Draft Hydration & Isolation Effect
+  useEffect(() => {
+    if (draftDebounceTimerRef.current) {
+      clearTimeout(draftDebounceTimerRef.current)
+      draftDebounceTimerRef.current = null
+    }
+
+    if (!currentDraftKey) {
+      prevDraftKeyRef.current = null
+      return
+    }
+
+    if (prevDraftKeyRef.current !== currentDraftKey) {
+      prevDraftKeyRef.current = currentDraftKey
+      const savedDraft = getSessionDraft(currentDraftKey)
+      if (savedDraft && !isStreaming) {
+        setInput(savedDraft)
+      } else if (!savedDraft && !isStreaming) {
+        setInput('')
+      }
+      setUnknownPersistenceDraft(null)
+    }
+  }, [currentDraftKey, isStreaming])
+
+  // 300 ms Debounced persistence to sessionStorage
+  useEffect(() => {
+    if (!currentDraftKey || isStreaming) return
+
+    if (draftDebounceTimerRef.current) {
+      clearTimeout(draftDebounceTimerRef.current)
+      draftDebounceTimerRef.current = null
+    }
+
+    const targetKey = currentDraftKey
+    draftDebounceTimerRef.current = setTimeout(() => {
+      if (draftKeyRef.current === targetKey) {
+        setSessionDraft(targetKey, input)
+      }
+    }, 300)
+
+    return () => {
+      if (draftDebounceTimerRef.current) {
+        clearTimeout(draftDebounceTimerRef.current)
+        draftDebounceTimerRef.current = null
+      }
+    }
+  }, [input, currentDraftKey, isStreaming])
+
   const handleTranscriptChange = useCallback((interim: string, final: string) => {
     const combinedSpeech = final ? (interim ? `${final} ${interim}` : final) : interim
     const prefix = originalInputRef.current ? `${originalInputRef.current.trim()} ` : ''
@@ -176,7 +292,7 @@ export function AIChatPage() {
 
   // Dynamic Composer Clearance via ResizeObserver
   useEffect(() => {
-    if (!composerContainerRef.current) return
+    if (!composerContainerRef.current || typeof ResizeObserver === 'undefined') return
     const el = composerContainerRef.current
 
     const observer = new ResizeObserver((entries) => {
@@ -200,7 +316,7 @@ export function AIChatPage() {
     const container = chatContainerRef.current
     if (!container) return
 
-    const prefersReducedMotion = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const prefersReducedMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const shouldBeInstant = instant || prefersReducedMotion
 
     isProgrammaticScrollRef.current = true
@@ -213,7 +329,7 @@ export function AIChatPage() {
       programmaticScrollTimerRef.current = null
     }
 
-    if (shouldBeInstant) {
+    if (shouldBeInstant || typeof container.scrollTo !== 'function') {
       container.scrollTop = container.scrollHeight
       requestAnimationFrame(() => {
         if (container) container.scrollTop = container.scrollHeight
@@ -273,6 +389,10 @@ export function AIChatPage() {
       if (programmaticScrollTimerRef.current) {
         clearTimeout(programmaticScrollTimerRef.current)
         programmaticScrollTimerRef.current = null
+      }
+      if (draftDebounceTimerRef.current) {
+        clearTimeout(draftDebounceTimerRef.current)
+        draftDebounceTimerRef.current = null
       }
     }
   }, [])
@@ -380,7 +500,7 @@ export function AIChatPage() {
 
   // Chat #6: New Query Auto-Focus
   useEffect(() => {
-    const isFinePointer = typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches
+    const isFinePointer = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches
     if ((!sessionId && isFinePointer) || location.state?.autoFocus) {
       focusComposer()
     }
@@ -406,7 +526,7 @@ export function AIChatPage() {
 
   // F9.3 Native Infinite Scroll
   useEffect(() => {
-    if (isStreaming) return // Avoid loading history while streaming
+    if (isStreaming || typeof IntersectionObserver === 'undefined') return // Avoid loading history while streaming
 
     const observer = new IntersectionObserver((entries) => {
       const first = entries[0]
@@ -433,6 +553,23 @@ export function AIChatPage() {
   }, [hasMoreMessages, sessionId, isStreaming, loadMoreMessages])
 
   const executeStream = async (targetSessionId: string, currentQuery: string) => {
+    const activeUserId = useAuthStore.getState().user?.id
+    const activeWorkspaceId = useWorkspaceStore.getState().currentWorkspace?.id || useAuthStore.getState().user?.tenant_id
+    const activeDraftKey = getDraftStorageKey({
+      userId: activeUserId,
+      workspaceId: activeWorkspaceId,
+      sessionId: targetSessionId,
+    })
+
+    // Preserve draft in sessionStorage until confirmed persisted
+    if (activeDraftKey) {
+      setSessionDraft(activeDraftKey, currentQuery)
+    }
+
+    const streamToken = crypto.randomUUID()
+    currentStreamTokenRef.current = streamToken
+    let hasConfirmedPersisted = false
+
     const tempUserMessage: ChatMessage = {
       id: crypto.randomUUID(),
       session_id: targetSessionId,
@@ -532,6 +669,11 @@ export function AIChatPage() {
         buffer += decoder.decode(value, { stream: true })
 
         while (buffer.includes('\n\n')) {
+          if (currentStreamTokenRef.current !== streamToken) {
+            isStreamDone = true
+            break
+          }
+
           const splitIndex = buffer.indexOf('\n\n')
           const block = buffer.slice(0, splitIndex)
           buffer = buffer.slice(splitIndex + 2)
@@ -539,6 +681,12 @@ export function AIChatPage() {
           const { eventType, eventData } = parseSSEBlock(block)
 
           if (eventType === 'chunk' && eventData) {
+            hasConfirmedPersisted = true
+            if (activeDraftKey) {
+              clearSessionDraft(activeDraftKey)
+            }
+            setUnknownPersistenceDraft(null)
+
             try {
               const data = JSON.parse(eventData)
 
@@ -571,6 +719,9 @@ export function AIChatPage() {
               console.error('Failed to parse SSE event', err)
             }
           } else if (eventType === 'error' && eventData) {
+            if (!hasConfirmedPersisted) {
+              setUnknownPersistenceDraft(currentQuery)
+            }
             try {
               if (streamFrameIdRef.current !== null) {
                 cancelAnimationFrame(streamFrameIdRef.current)
@@ -597,13 +748,30 @@ export function AIChatPage() {
             }
             isStreamDone = true
           } else if (eventType === 'progress' && eventData) {
+            hasConfirmedPersisted = true
+            if (activeDraftKey) {
+              clearSessionDraft(activeDraftKey)
+            }
+            setUnknownPersistenceDraft(null)
+
             setMessages(prev => applyProgressUpdate(prev, eventData, {
               isAborted: Boolean(abortControllerRef.current?.signal.aborted),
               isTerminal: isStreamDone,
               accumulatedText: accumulatedTextRef.current,
             }))
+          } else if (eventType === 'done') {
+            hasConfirmedPersisted = true
+            if (activeDraftKey) {
+              clearSessionDraft(activeDraftKey)
+            }
+            setUnknownPersistenceDraft(null)
+            isStreamDone = true
           }
         }
+      }
+
+      if (!hasConfirmedPersisted) {
+        setUnknownPersistenceDraft(currentQuery)
       }
 
       flushImmediately(finalReliability)
@@ -633,6 +801,9 @@ export function AIChatPage() {
       useChatStore.getState().fetchSessions()
       fetchSession(targetSessionId).catch(console.error)
     } catch (error: any) {
+      if (!hasConfirmedPersisted) {
+        setUnknownPersistenceDraft(currentQuery)
+      }
       if (error.name === 'AbortError') {
         console.log('Stream aborted by user')
       } else {
@@ -716,6 +887,9 @@ export function AIChatPage() {
         }
       ])
       setInput('')
+      if (currentDraftKey) {
+        clearSessionDraft(currentDraftKey)
+      }
       focusComposer()
       return
     }
@@ -725,6 +899,13 @@ export function AIChatPage() {
 
     if (!sessionId) {
       const newSession = await createSession()
+      const newKey = getDraftStorageKey({ userId, workspaceId, sessionId: newSession.id })
+      if (newKey) {
+        setSessionDraft(newKey, currentQuery)
+      }
+      if (currentDraftKey) {
+        clearSessionDraft(currentDraftKey)
+      }
       navigate(`/chat/${newSession.id}`, { replace: true, state: { initialQuery: currentQuery } })
       focusComposer()
       return
@@ -736,6 +917,15 @@ export function AIChatPage() {
 
   const handleEditMessage = useCallback(async (messageId: string, newText: string) => {
     if (isStreaming || !sessionId) return
+    const idx = messages.findIndex(m => m.id === messageId)
+    const deletedCount = idx !== -1 ? messages.length - idx : 1
+    setPendingRewind({ messageId, newText, deletedCount })
+  }, [isStreaming, sessionId, messages])
+
+  const confirmRewind = useCallback(async () => {
+    if (!pendingRewind || !sessionId || isStreaming) return
+    const { messageId, newText } = pendingRewind
+    setPendingRewind(null)
     try {
       hasOptimisticContent.current = true
       await rewindSession(sessionId, messageId)
@@ -755,7 +945,7 @@ export function AIChatPage() {
     } finally {
       hasOptimisticContent.current = false
     }
-  }, [isStreaming, sessionId, rewindSession, toast])
+  }, [pendingRewind, sessionId, isStreaming, rewindSession, toast])
 
   const handleFeedbackMessage = useCallback(async (messageId: string, rating: 'like' | 'dislike' | null) => {
     if (!sessionId) return
@@ -958,6 +1148,58 @@ export function AIChatPage() {
           className="pointer-events-auto relative w-full max-w-3xl transition-all duration-200"
         >
           <AnimatePresence>
+            {unknownPersistenceDraft && (
+              <motion.div
+                initial={{ opacity: 0, y: 6, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 6, scale: 0.98 }}
+                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                className="mb-2.5"
+                data-testid="unknown-persistence-banner"
+              >
+                <div className="flex items-center justify-between rounded-xl border border-warning/40 bg-warning/10 dark:bg-warning/20 backdrop-blur-xl p-3 text-xs sm:text-sm text-foreground shadow-sm gap-2">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 text-warning shrink-0" />
+                    <div>
+                      <span className="font-semibold">Submission status unknown.</span>
+                      <p className="text-xs text-muted-foreground">
+                        Your draft was preserved safely in this browser session.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInput(unknownPersistenceDraft)
+                        setUnknownPersistenceDraft(null)
+                        focusComposer()
+                      }}
+                      className="px-2.5 py-1 rounded-md text-xs font-medium bg-primary text-primary-foreground hover:bg-primary/90 transition-colors cursor-pointer"
+                      data-testid="restore-draft-button"
+                    >
+                      Restore Draft
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (currentDraftKey) {
+                          clearSessionDraft(currentDraftKey)
+                        }
+                        setUnknownPersistenceDraft(null)
+                      }}
+                      className="px-2 py-1 rounded-md text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                      data-testid="discard-draft-button"
+                    >
+                      Discard
+                    </button>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <AnimatePresence>
             {isStreaming && (
               <motion.div
                 initial={{ opacity: 0, y: 6, scale: 0.95 }}
@@ -1159,6 +1401,49 @@ export function AIChatPage() {
         message={shareMessage}
         sessionId={sessionId || null}
       />
+
+      {/* Explicit Rewind Confirmation Dialog */}
+      <Dialog
+        open={pendingRewind !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingRewind(null)
+        }}
+      >
+        <DialogContent className="max-w-md" data-testid="rewind-confirmation-dialog">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-warning">
+              <AlertTriangle className="h-5 w-5 text-warning shrink-0" />
+              Rewind Conversation History?
+            </DialogTitle>
+            <DialogDescription asChild>
+              <div className="space-y-2 pt-2 text-foreground">
+                <p>
+                  Editing this message will permanently delete this message and all subsequent messages ({pendingRewind?.deletedCount ?? 1} message{pendingRewind?.deletedCount !== 1 ? 's' : ''} total) from the conversation history.
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  This action cannot be undone. Are you sure you want to proceed?
+                </p>
+              </div>
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end gap-3 mt-4">
+            <Button
+              variant="outline"
+              onClick={() => setPendingRewind(null)}
+              data-testid="cancel-rewind-button"
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={confirmRewind}
+              data-testid="confirm-rewind-button"
+            >
+              Confirm & Rewind
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
