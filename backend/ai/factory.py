@@ -14,19 +14,9 @@ import structlog
 
 from .interfaces.llm_provider import LLMProvider
 from .manager import LLMProviderManager
-from .providers.gemini import GeminiProvider
-from .providers.openrouter import OpenRouterProvider
 from .registry import ProviderRegistry
 
 logger = structlog.get_logger(__name__)
-
-# Register standard providers in the central registry at module load time.
-ProviderRegistry.register("gemini", GeminiProvider)
-ProviderRegistry.register("openrouter", OpenRouterProvider)
-from .providers.v1_engine.provider import V1EngineProvider
-ProviderRegistry.register("v1_engine", V1EngineProvider)
-from .providers.mock_provider import MockLLMProvider
-ProviderRegistry.register("mock", MockLLMProvider)
 
 
 def create_llm_provider(provider_name: str | None = None) -> LLMProvider:

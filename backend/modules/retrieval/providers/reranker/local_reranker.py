@@ -5,6 +5,7 @@ sentence-transformers or ONNX runtime with top-n slicing (`ADR-002`).
 """
 
 import asyncio
+import threading
 from typing import Any
 
 from structlog import get_logger
@@ -15,13 +16,8 @@ from backend.modules.retrieval.schemas.retrieval_dto import RankedEvidenceDTO
 
 logger = get_logger(__name__)
 
-try:
-    from sentence_transformers import CrossEncoder
-
-    ST_AVAILABLE = True
-except ImportError:
-    CrossEncoder = None
-    ST_AVAILABLE = False
+# Maintained for backward compatibility with external inspection
+ST_AVAILABLE = True
 
 
 class LocalCrossEncoderProvider(BaseRerankerProvider):
@@ -34,7 +30,6 @@ class LocalCrossEncoderProvider(BaseRerankerProvider):
     ) -> None:
         self.model_name = model_name
         self._model = model
-        import threading
         self._lock = threading.Lock()
         # Bounded concurrency: allows up to 4 concurrent model.predict() executions.
         # This prevents CPU thrashing/OOMs while dramatically improving P99 queuing latency
@@ -44,15 +39,18 @@ class LocalCrossEncoderProvider(BaseRerankerProvider):
     def _get_model(self) -> Any:
         if self._model is not None:
             return self._model
-        if not ST_AVAILABLE:
-            raise RerankerTimeoutError(
-                "Local cross-encoder (`sentence_transformers`) is not installed or model unavailable (`RET_003`)."
-            )
 
         with self._lock:
             # Double-check locking
             if self._model is not None:
                 return self._model
+
+            try:
+                from sentence_transformers import CrossEncoder
+            except ImportError as exc:
+                raise RerankerTimeoutError(
+                    "Local cross-encoder (`sentence_transformers`) is not installed or model unavailable (`RET_003`)."
+                ) from exc
 
             try:
                 self._model = CrossEncoder(self.model_name)

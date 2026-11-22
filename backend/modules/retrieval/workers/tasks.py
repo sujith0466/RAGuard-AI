@@ -7,26 +7,58 @@ or uninitialized index errors (`RET_002`).
 """
 
 import asyncio
+import threading
 from typing import Any
 
 from structlog import get_logger
 
 from backend.modules.embedding.providers.openai_provider import OpenAIEmbeddingProvider
-from backend.modules.retrieval.providers.reranker.local_reranker import LocalCrossEncoderProvider
-from backend.modules.retrieval.providers.sparse.bm25_provider import BM25SparseSearchProvider
 from backend.modules.retrieval.repositories.retrieval_repository import RetrievalRepository
 from backend.modules.retrieval.schemas.errors import ErrorSeverity, RetrievalDomainException
 from backend.modules.retrieval.schemas.retrieval_dto import SearchRequestDTO
 from backend.modules.retrieval.services.retrieval_service import RetrievalOrchestrator
-from backend.modules.vector.providers.qdrant_provider import QdrantVectorDBProvider
 from backend.tasks.celery_app import celery_app
 
 logger = get_logger(__name__)
 
-# Shared provider singletons for async Celery task context
-_qdrant_provider = QdrantVectorDBProvider()
-_bm25_provider = BM25SparseSearchProvider()
-_reranker_provider = LocalCrossEncoderProvider()
+# Lazy provider singletons for async Celery task context
+_provider_lock = threading.Lock()
+_qdrant_provider: Any = None
+_bm25_provider: Any = None
+_reranker_provider: Any = None
+
+
+def _get_qdrant_provider() -> Any:
+    global _qdrant_provider
+    if _qdrant_provider is not None:
+        return _qdrant_provider
+    with _provider_lock:
+        if _qdrant_provider is None:
+            from backend.modules.vector.providers.qdrant_provider import QdrantVectorDBProvider
+            _qdrant_provider = QdrantVectorDBProvider()
+        return _qdrant_provider
+
+
+def _get_bm25_provider() -> Any:
+    global _bm25_provider
+    if _bm25_provider is not None:
+        return _bm25_provider
+    with _provider_lock:
+        if _bm25_provider is None:
+            from backend.modules.retrieval.providers.sparse.bm25_provider import BM25SparseSearchProvider
+            _bm25_provider = BM25SparseSearchProvider()
+        return _bm25_provider
+
+
+def _get_reranker_provider() -> Any:
+    global _reranker_provider
+    if _reranker_provider is not None:
+        return _reranker_provider
+    with _provider_lock:
+        if _reranker_provider is None:
+            from backend.modules.retrieval.providers.reranker.local_reranker import LocalCrossEncoderProvider
+            _reranker_provider = LocalCrossEncoderProvider()
+        return _reranker_provider
 
 
 @celery_app.task(bind=True, queue="retrieval", max_retries=3, acks_late=True)
@@ -94,16 +126,20 @@ async def _async_execute_batch_search(
             # Default embedding provider (OpenAI or Local fallback)
             embedding_provider = OpenAIEmbeddingProvider()
 
+            qdrant_prov = _get_qdrant_provider()
+            bm25_prov = _get_bm25_provider()
+            reranker_prov = _get_reranker_provider()
+
             from backend.modules.retrieval.services.bm25_manager import SparseIndexManager
-            index_manager = SparseIndexManager(sparse_provider=_bm25_provider)
+            index_manager = SparseIndexManager(sparse_provider=bm25_prov)
 
             orchestrator = RetrievalOrchestrator(
                 embedding_provider=embedding_provider,
-                vector_provider=_qdrant_provider,
-                sparse_provider=_bm25_provider,
-                reranker_provider=_reranker_provider,
+                vector_provider=qdrant_prov,
+                sparse_provider=bm25_prov,
+                reranker_provider=reranker_prov,
                 repository=repository,
-                index_manager=index_manager
+                index_manager=index_manager,
             )
 
             results_summary: list[dict[str, Any]] = []
