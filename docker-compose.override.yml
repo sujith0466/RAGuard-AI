@@ -1,0 +1,64 @@
+# Development overrides — do NOT commit .env values here
+version: "3.9"
+
+services:
+  api:
+    build:
+      target: builder
+    command: uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir backend
+    environment:
+      - ENVIRONMENT=development
+      - PYTHONPATH=/app
+      - PYTHONDONTWRITEBYTECODE=
+      - PYTHONPYCACHEPREFIX=/tmp/pycache
+      - CELERY_BROKER_URL=redis://redis:6379/1
+      - CELERY_RESULT_BACKEND=redis://redis:6379/2
+      - REDIS_URL=redis://redis:6379/0
+      - DATABASE_URL=postgresql+asyncpg://raguard:raguard@postgres:5432/raguard_db
+      - QDRANT_HOST=qdrant
+      - DEFAULT_EMBEDDING_PROVIDER=local
+    volumes:
+      - ./backend:/app/backend
+      - ./tests:/app/tests
+      - ./alembic:/app/alembic
+      - ./alembic.ini:/app/alembic.ini
+      - app_data:/app/data
+
+  worker:
+    build:
+      target: builder
+    command: ["watchfiles", "celery -A backend.tasks.celery_app worker -l info -Q ingestion,indexing,embeddings,retrieval,default,retention,webhooks,high,medium,folders.critical,folders.purge,jobs.high,jobs.default,health -c 2", "backend"]
+    environment:
+      - ENVIRONMENT=development
+      - PYTHONPATH=/app
+      - PYTHONDONTWRITEBYTECODE=
+      - PYTHONPYCACHEPREFIX=/tmp/pycache
+      - CELERY_BROKER_URL=redis://redis:6379/1
+      - CELERY_RESULT_BACKEND=redis://redis:6379/2
+      - REDIS_URL=redis://redis:6379/0
+      - DATABASE_URL=postgresql+asyncpg://raguard:raguard@postgres:5432/raguard_db
+      - QDRANT_HOST=qdrant
+      - QDRANT_URL=http://qdrant:6333
+      - DEFAULT_EMBEDDING_PROVIDER=local
+    volumes:
+      - ./backend:/app/backend
+      - ./tests:/app/tests
+      - app_data:/app/data
+
+  beat:
+    build:
+      target: builder
+    environment:
+      - ENVIRONMENT=development
+      - PYTHONPATH=/app
+      - PYTHONDONTWRITEBYTECODE=
+      - PYTHONPYCACHEPREFIX=/tmp/pycache
+      - CELERY_BROKER_URL=redis://redis:6379/1
+      - CELERY_RESULT_BACKEND=redis://redis:6379/2
+      - REDIS_URL=redis://redis:6379/0
+      - DATABASE_URL=postgresql+asyncpg://raguard:raguard@postgres:5432/raguard_db
+    volumes:
+      - ./backend:/app/backend
+      - app_data:/app/data
+
+
