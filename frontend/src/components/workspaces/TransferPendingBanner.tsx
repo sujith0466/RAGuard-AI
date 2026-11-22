@@ -94,10 +94,10 @@ export const TransferPendingBanner: React.FC<TransferPendingBannerProps> = ({
       return (
         <div
           data-testid="new-owner-role-decision-banner"
-          className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 p-4 mb-6 text-foreground flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 animate-in fade-in"
+          className="rounded-xl border border-primary/30 bg-primary/10 p-4 mb-6 text-foreground flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 animate-in fade-in"
         >
           <div className="flex items-start gap-3">
-            <div className="p-2 rounded-lg bg-indigo-500/20 text-indigo-400 shrink-0 mt-0.5 sm:mt-0">
+            <div className="p-2 rounded-lg bg-primary/20 text-primary shrink-0 mt-0.5 sm:mt-0">
               <Shield className="h-5 w-5" />
             </div>
             <div>
@@ -134,7 +134,7 @@ export const TransferPendingBanner: React.FC<TransferPendingBannerProps> = ({
             <Button
               size="sm"
               onClick={() => onRoleDecision('ADMIN')}
-              className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-medium"
+              className="text-xs bg-primary hover:bg-primary-hover text-primary-foreground font-medium"
               data-testid="decision-admin-btn"
             >
               <Shield className="h-3.5 w-3.5 mr-1" />
@@ -244,16 +244,16 @@ export const TransferPendingBanner: React.FC<TransferPendingBannerProps> = ({
     return (
       <div
         data-testid="transfer-owner-banner"
-        className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 p-4 mb-6 text-foreground flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 animate-in fade-in"
+        className="rounded-xl border border-primary/30 bg-primary/10 p-4 mb-6 text-foreground flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 animate-in fade-in"
       >
         <div className="flex items-start gap-3">
-          <div className="p-2 rounded-lg bg-indigo-500/20 text-indigo-400 shrink-0 mt-0.5 sm:mt-0">
+          <div className="p-2 rounded-lg bg-primary/20 text-primary shrink-0 mt-0.5 sm:mt-0">
             <Crown className="h-5 w-5" />
           </div>
           <div>
             <h4 className="text-sm font-semibold text-foreground flex items-center gap-2">
               Pending Ownership Transfer
-              <span className="inline-flex items-center gap-1 text-2xs font-mono font-normal text-indigo-300 bg-indigo-500/20 px-2 py-0.5 rounded-full">
+              <span className="inline-flex items-center gap-1 text-2xs font-mono font-normal text-primary bg-primary/20 px-2 py-0.5 rounded-full">
                 <Clock className="h-3 w-3" />
                 Expires {formattedExpiry}
               </span>

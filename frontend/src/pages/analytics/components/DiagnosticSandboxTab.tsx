@@ -81,12 +81,12 @@ export function DiagnosticSandboxTab({ onInspectTrace }: DiagnosticSandboxTabPro
   return (
     <div className="space-y-6">
       {/* Simulation / Sandbox Mode Notice */}
-      <div className="p-4 bg-indigo-500/10 border border-indigo-500/30 rounded-xl flex items-start gap-3">
-        <Terminal className="h-5 w-5 text-indigo-500 shrink-0 mt-0.5" />
+      <div className="p-4 bg-primary/10 border border-primary/30 rounded-xl flex items-start gap-3">
+        <Terminal className="h-5 w-5 text-primary shrink-0 mt-0.5" />
         <div className="space-y-1">
           <div className="text-sm font-bold text-foreground flex items-center gap-2">
             <span>[Simulation & Dry-Run Mode]</span>
-            <Badge variant="subtle" className="text-[10px] bg-indigo-500/20 text-indigo-400 border-none font-mono">
+            <Badge variant="subtle" className="text-[10px] bg-primary/20 text-primary border-none font-mono">
               Non-Mutating Sandbox
             </Badge>
           </div>

@@ -114,7 +114,7 @@ export function EmbeddingJobTable({
       case 'PROCESSING':
         return (
           <Badge variant="default" className="flex items-center gap-1 animate-pulse">
-            <Loader2 className="w-3.5 h-3.5 text-indigo-400 animate-spin" />
+            <Loader2 className="w-3.5 h-3.5 text-primary animate-spin" />
             <span>Processing</span>
           </Badge>
         )
@@ -145,7 +145,7 @@ export function EmbeddingJobTable({
       <div className="p-5 border-b border-border/80 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h3 className="text-base font-semibold text-foreground flex items-center gap-2">
-            <Layers className="w-4 h-4 text-indigo-400" />
+            <Layers className="w-4 h-4 text-primary" />
             Embedding Pipeline Jobs
           </h3>
           <p className="text-xs text-muted-foreground mt-0.5">
@@ -157,7 +157,7 @@ export function EmbeddingJobTable({
           <select
             value={statusFilter}
             onChange={(e) => onStatusFilterChange(e.target.value)}
-            className="rounded-md border border-border bg-background px-3 py-1.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-indigo-500"
+            className="rounded-md border border-border bg-background px-3 py-1.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
           >
             <option value="ALL">All Statuses</option>
             <option value="PROCESSING">Processing</option>
@@ -181,7 +181,7 @@ export function EmbeddingJobTable({
             variant="default"
             size="sm"
             onClick={() => setIsModalOpen(true)}
-            className="flex items-center gap-1.5 text-xs bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-500/20"
+            className="flex items-center gap-1.5 text-xs shadow-lg shadow-primary/20"
           >
             <Play className="w-3.5 h-3.5 fill-current" />
             <span>New Embedding Job</span>
@@ -191,7 +191,7 @@ export function EmbeddingJobTable({
 
       {isLoading && jobs.length === 0 ? (
         <div className="p-12 text-center">
-          <Loader2 className="w-8 h-8 text-indigo-400 animate-spin mx-auto mb-3" />
+          <Loader2 className="w-8 h-8 text-primary animate-spin mx-auto mb-3" />
           <p className="text-sm text-muted-foreground">Loading embedding jobs history...</p>
         </div>
       ) : jobs.length === 0 ? (
@@ -243,7 +243,7 @@ export function EmbeddingJobTable({
                         {job.provider}
                       </div>
                       <div className="text-muted-foreground text-[10px] mt-0.5 flex items-center gap-1">
-                        <Sparkles className="w-3 h-3 text-indigo-400" />
+                        <Sparkles className="w-3 h-3 text-primary" />
                         {job.model_name}
                       </div>
                     </td>
@@ -264,7 +264,7 @@ export function EmbeddingJobTable({
                               ? 'bg-rose-500'
                               : job.status === 'COMPLETED'
                               ? 'bg-emerald-500'
-                              : 'bg-indigo-500 animate-pulse'
+                              : 'bg-primary animate-pulse'
                           }`}
                           style={{ width: `${Math.min(100, progress)}%` }}
                         />
@@ -338,7 +338,7 @@ export function EmbeddingJobTable({
       <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
         <DialogContent className="max-w-lg bg-surface border border-border text-foreground">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-indigo-400">
+            <DialogTitle className="flex items-center gap-2 text-primary">
               <Play className="w-4 h-4 fill-current" />
               Initiate Batch Embedding Job
             </DialogTitle>
@@ -353,7 +353,7 @@ export function EmbeddingJobTable({
               <select
                 value={selectedDocId}
                 onChange={(e) => setSelectedDocId(e.target.value)}
-                className="w-full rounded-md border border-border bg-background px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                className="w-full rounded-md border border-border bg-background px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
               >
                 {documents.map((doc) => (
                   <option key={doc.id} value={doc.id}>
@@ -369,7 +369,7 @@ export function EmbeddingJobTable({
                 <select
                   value={selectedProvider}
                   onChange={(e) => setSelectedProvider(e.target.value)}
-                  className="w-full rounded-md border border-border bg-background px-3 py-2 text-xs text-foreground uppercase focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  className="w-full rounded-md border border-border bg-background px-3 py-2 text-xs text-foreground uppercase focus:outline-none focus:ring-1 focus:ring-primary"
                 >
                   {providers.map((p) => (
                     <option key={p.provider} value={p.provider} disabled={!p.is_available}>
@@ -384,7 +384,7 @@ export function EmbeddingJobTable({
                 <select
                   value={selectedModel}
                   onChange={(e) => setSelectedModel(e.target.value)}
-                  className="w-full rounded-md border border-border bg-background px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  className="w-full rounded-md border border-border bg-background px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
                 >
                   {availableModels.map((m) => (
                     <option key={m.model_name} value={m.model_name}>
@@ -416,7 +416,7 @@ export function EmbeddingJobTable({
                   type="checkbox"
                   checked={forceReembed}
                   onChange={(e) => setForceReembed(e.target.checked)}
-                  className="mt-0.5 rounded border-border bg-background text-indigo-600 focus:ring-indigo-500"
+                  className="mt-0.5 rounded border-border bg-background text-primary focus:ring-primary"
                 />
                 <div>
                   <span className="text-foreground font-medium block">Force Re-embedding</span>
@@ -437,7 +437,7 @@ export function EmbeddingJobTable({
               size="sm"
               onClick={handleSubmitNewJob}
               disabled={isCreating || !selectedDocId}
-              className="bg-indigo-600 hover:bg-indigo-500 text-white flex items-center gap-1.5"
+              className="flex items-center gap-1.5"
             >
               {isCreating ? (
                 <>

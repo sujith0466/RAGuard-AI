@@ -101,26 +101,26 @@ export function WorkspaceOnboardingPage(): React.JSX.Element {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 flex flex-col justify-between p-4 sm:p-6 text-slate-100 selection:bg-primary/30">
+    <div className="min-h-screen bg-slate-950 dark:bg-background flex flex-col justify-between p-4 sm:p-6 text-slate-100 dark:text-foreground selection:bg-primary/30 selection:text-primary transition-colors">
       {/* Top Navigation Bar */}
-      <header className="w-full max-w-5xl mx-auto flex items-center justify-between py-4 border-b border-slate-800/80">
+      <header className="w-full max-w-5xl mx-auto flex items-center justify-between py-4 border-b border-slate-800/80 dark:border-border">
         <div className="flex items-center space-x-3">
           <div className="h-9 w-9 rounded-xl bg-primary/20 border border-primary/30 flex items-center justify-center text-primary">
             <Shield className="h-5 w-5" />
           </div>
           <div>
-            <span className="font-semibold text-white tracking-tight">Veritas RAG</span>
+            <span className="font-semibold text-white dark:text-foreground tracking-tight">Veritas RAG</span>
             <span className="ml-2 text-xs font-mono uppercase bg-primary/10 text-primary px-2 py-0.5 rounded border border-primary/20">
               Onboarding
             </span>
           </div>
         </div>
 
-        <div className="flex items-center space-x-4 text-xs text-slate-400">
-          <span className="hidden sm:inline-block">Signed in as <strong className="text-slate-200">{user?.email}</strong></span>
+        <div className="flex items-center space-x-4 text-xs text-slate-400 dark:text-muted-foreground">
+          <span className="hidden sm:inline-block">Signed in as <strong className="text-slate-200 dark:text-foreground">{user?.email}</strong></span>
           <button
             onClick={handleLogout}
-            className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:text-white hover:bg-slate-800/80 transition-colors"
+            className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 dark:bg-surface-elevated dark:border-border text-slate-300 hover:text-white dark:text-muted-foreground dark:hover:text-foreground hover:bg-slate-800/80 dark:hover:bg-muted transition-colors"
           >
             <LogOut className="h-3.5 w-3.5" />
             <span>Sign Out</span>
@@ -131,10 +131,10 @@ export function WorkspaceOnboardingPage(): React.JSX.Element {
       {/* Main Bridge Container */}
       <main className="w-full max-w-3xl mx-auto my-auto py-8">
         <div className="text-center mb-8 space-y-2">
-          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white">
+          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white dark:text-foreground">
             Workspace Onboarding
           </h1>
-          <p className="text-sm sm:text-base text-slate-400 max-w-lg mx-auto">
+          <p className="text-sm sm:text-base text-slate-400 dark:text-muted-foreground max-w-lg mx-auto">
             Your account is authenticated, but you are not yet part of a workspace. Create a new workspace or join an existing one to continue.
           </p>
         </div>
@@ -148,7 +148,7 @@ export function WorkspaceOnboardingPage(): React.JSX.Element {
 
         {/* Transient parameter indicators */}
         {(joinCodeParam || invitationTokenParam || intentIdParam) && (
-          <div className="mb-6 p-4 rounded-xl bg-primary/10 border border-primary/30 flex items-start space-x-3 text-slate-200">
+          <div className="mb-6 p-4 rounded-xl bg-primary/10 border border-primary/30 flex items-start space-x-3 text-slate-200 dark:text-foreground">
             <CheckCircle2 className="h-5 w-5 text-primary shrink-0 mt-0.5" />
             <div className="text-xs leading-relaxed">
               <strong>Pending Join Context Detected:</strong> We detected an invitation or join context for your session. Proceed to join to complete enrollment.
@@ -158,8 +158,8 @@ export function WorkspaceOnboardingPage(): React.JSX.Element {
 
         {/* Existing Inactive Memberships */}
         {existingMemberships.length > 0 && (
-          <div className="mb-8 p-6 rounded-2xl bg-slate-900/80 border border-slate-800 backdrop-blur shadow-xl">
-            <h2 className="text-sm font-semibold text-slate-300 uppercase tracking-wider mb-4 flex items-center gap-2">
+          <div className="mb-8 p-6 rounded-2xl bg-slate-900/80 border border-slate-800 dark:bg-surface dark:border-border backdrop-blur shadow-xl">
+            <h2 className="text-sm font-semibold text-slate-300 dark:text-foreground/80 uppercase tracking-wider mb-4 flex items-center gap-2">
               <Building2 className="h-4 w-4 text-primary" />
               Existing Workspace Memberships
             </h2>
@@ -167,19 +167,19 @@ export function WorkspaceOnboardingPage(): React.JSX.Element {
               {existingMemberships.map((membership) => (
                 <div
                   key={membership.workspace_id}
-                  className="flex items-center justify-between p-3.5 rounded-xl bg-slate-950/60 border border-slate-800/70 hover:border-primary/40 transition-colors"
+                  className="flex items-center justify-between p-3.5 rounded-xl bg-slate-950/60 border border-slate-800/70 dark:bg-surface-elevated/60 dark:border-border/70 hover:border-primary/40 transition-colors"
                 >
                   <div>
-                    <div className="font-medium text-white flex items-center gap-2">
+                    <div className="font-medium text-white dark:text-foreground flex items-center gap-2">
                       {membership.name}
                       {membership.public_id && (
-                        <span className="text-xs font-mono text-slate-400 bg-slate-800/60 px-1.5 py-0.5 rounded">
+                        <span className="text-xs font-mono text-slate-400 dark:text-muted-foreground bg-slate-800/60 dark:bg-muted px-1.5 py-0.5 rounded">
                           {membership.public_id}
                         </span>
                       )}
                     </div>
-                    <div className="text-xs text-slate-400 mt-0.5">
-                      Role: <span className="capitalize font-medium text-slate-300">{membership.role}</span> &bull; Status: {membership.status}
+                    <div className="text-xs text-slate-400 dark:text-muted-foreground mt-0.5">
+                      Role: <span className="capitalize font-medium text-slate-300 dark:text-foreground/90">{membership.role}</span> &bull; Status: {membership.status}
                     </div>
                   </div>
 
@@ -211,16 +211,16 @@ export function WorkspaceOnboardingPage(): React.JSX.Element {
           {/* Pathway 1: Create Workspace */}
           <div
             onClick={() => navigate('/workspaces/new')}
-            className="group cursor-pointer p-6 rounded-2xl bg-slate-900/60 hover:bg-slate-900/90 border border-slate-800 hover:border-primary/50 transition-all duration-200 shadow-lg flex flex-col justify-between"
+            className="group cursor-pointer p-6 rounded-2xl bg-slate-900/60 hover:bg-slate-900/90 border border-slate-800 hover:border-primary/50 dark:bg-surface/60 dark:hover:bg-surface/90 dark:border-border transition-all duration-200 shadow-lg flex flex-col justify-between"
           >
             <div>
               <div className="h-12 w-12 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary mb-4 group-hover:scale-105 transition-transform">
                 <PlusCircle className="h-6 w-6" />
               </div>
-              <h3 className="text-lg font-semibold text-white group-hover:text-primary transition-colors">
+              <h3 className="text-lg font-semibold text-white dark:text-foreground group-hover:text-primary transition-colors">
                 Create a Workspace
               </h3>
-              <p className="text-xs sm:text-sm text-slate-400 mt-2 leading-relaxed">
+              <p className="text-xs sm:text-sm text-slate-400 dark:text-muted-foreground mt-2 leading-relaxed">
                 Set up a new isolated organization or team workspace to ingest proprietary knowledge, manage members, and query AI assistants.
               </p>
             </div>
@@ -241,16 +241,16 @@ export function WorkspaceOnboardingPage(): React.JSX.Element {
                 navigate('/workspaces/join')
               }
             }}
-            className="group cursor-pointer p-6 rounded-2xl bg-slate-900/60 hover:bg-slate-900/90 border border-slate-800 hover:border-primary/50 transition-all duration-200 shadow-lg flex flex-col justify-between"
+            className="group cursor-pointer p-6 rounded-2xl bg-slate-900/60 hover:bg-slate-900/90 border border-slate-800 hover:border-primary/50 dark:bg-surface/60 dark:hover:bg-surface/90 dark:border-border transition-all duration-200 shadow-lg flex flex-col justify-between"
           >
             <div>
               <div className="h-12 w-12 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary mb-4 group-hover:scale-105 transition-transform">
                 <KeyRound className="h-6 w-6" />
               </div>
-              <h3 className="text-lg font-semibold text-white group-hover:text-primary transition-colors">
+              <h3 className="text-lg font-semibold text-white dark:text-foreground group-hover:text-primary transition-colors">
                 Join with Code or Invite
               </h3>
-              <p className="text-xs sm:text-sm text-slate-400 mt-2 leading-relaxed">
+              <p className="text-xs sm:text-sm text-slate-400 dark:text-muted-foreground mt-2 leading-relaxed">
                 Connect to an existing workspace using a 6-character Join Code (VR-XXXXXX) or a direct cryptographic invitation token.
               </p>
             </div>
@@ -263,7 +263,7 @@ export function WorkspaceOnboardingPage(): React.JSX.Element {
       </main>
 
       {/* Footer */}
-      <footer className="w-full max-w-5xl mx-auto text-center py-4 border-t border-slate-800/60 text-xs text-slate-500">
+      <footer className="w-full max-w-5xl mx-auto text-center py-4 border-t border-slate-800/60 dark:border-border text-xs text-slate-500 dark:text-muted-foreground">
         Veritas RAG &bull; Enterprise Multi-Tenant AI Infrastructure &bull; Zero Trust Identity
       </footer>
     </div>

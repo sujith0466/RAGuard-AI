@@ -50,7 +50,7 @@ export function ChunkDetailDrawer({
             {/* Header */}
             <div className="p-6 border-b border-border flex items-center justify-between bg-background/60">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 font-mono font-bold">
+                <div className="w-10 h-10 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center text-primary font-mono font-bold">
                   #{chunk.chunk_index}
                 </div>
                 <div>
@@ -85,7 +85,7 @@ export function ChunkDetailDrawer({
                 </Button>
                 <div className="text-center">
                   <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Doubly-Linked Graph Sequence</span>
-                  <p className="text-xs font-mono text-indigo-400 font-bold mt-0.5">Sequence Position #{chunk.chunk_index}</p>
+                  <p className="text-xs font-mono text-primary font-bold mt-0.5">Sequence Position #{chunk.chunk_index}</p>
                 </div>
                 <Button
                   variant="secondary"
@@ -103,7 +103,7 @@ export function ChunkDetailDrawer({
               <div className="grid grid-cols-3 gap-3">
                 <div className="bg-background/60 border border-border/80 rounded-lg p-3">
                   <p className="text-[10px] font-semibold text-muted-foreground uppercase">Strategy Used</p>
-                  <p className="text-sm font-bold text-indigo-400 capitalize mt-1">{chunk.strategy_used}</p>
+                  <p className="text-sm font-bold text-primary capitalize mt-1">{chunk.strategy_used}</p>
                 </div>
                 <div className="bg-background/60 border border-border/80 rounded-lg p-3">
                   <p className="text-[10px] font-semibold text-muted-foreground uppercase">Token Count</p>
@@ -121,7 +121,7 @@ export function ChunkDetailDrawer({
                 {chunk.section_path && chunk.section_path.length > 0 ? (
                   <div className="flex flex-wrap gap-1.5 p-3 rounded-lg bg-background/60 border border-border">
                     {chunk.section_path.map((item, idx) => (
-                      <span key={idx} className="px-2 py-1 rounded bg-border border border-border text-xs text-indigo-300 font-medium">
+                      <span key={idx} className="px-2 py-1 rounded bg-border border border-border text-xs text-foreground font-medium">
                         {item}
                       </span>
                     ))}
@@ -170,7 +170,7 @@ export function ChunkDetailDrawer({
               {chunk.metadata_json && Object.keys(chunk.metadata_json).length > 0 && (
                 <div>
                   <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">Metadata JSON (`metadata_json`)</h4>
-                  <pre className="bg-background p-3 rounded-lg border border-border text-[11px] text-indigo-300 font-mono overflow-x-auto">
+                  <pre className="bg-background p-3 rounded-lg border border-border text-[11px] text-foreground font-mono overflow-x-auto">
                     {JSON.stringify(chunk.metadata_json, null, 2)}
                   </pre>
                 </div>

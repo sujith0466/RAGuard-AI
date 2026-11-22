@@ -19,7 +19,7 @@ export function ProviderConfigCard({ provider }: ProviderConfigCardProps) {
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
+              <div className="w-10 h-10 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
                 <Cpu className="w-5 h-5" />
               </div>
               <div>
@@ -56,7 +56,7 @@ export function ProviderConfigCard({ provider }: ProviderConfigCardProps) {
         <CardContent className="flex-1 flex flex-col justify-end pt-2">
           <div className="space-y-2">
             <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+              <Sparkles className="w-3.5 h-3.5 text-primary" />
               Supported Models
             </p>
             <div className="space-y-1.5">

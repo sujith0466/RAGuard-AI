@@ -77,25 +77,25 @@ export const AcceptInvitationPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 flex flex-col justify-center items-center p-4 text-slate-100">
-      <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-8 shadow-2xl backdrop-blur-xl">
+    <div className="min-h-screen bg-slate-950 dark:bg-background flex flex-col justify-center items-center p-4 text-slate-100 dark:text-foreground selection:bg-primary/30 selection:text-primary transition-colors">
+      <div className="w-full max-w-md bg-slate-900 border border-slate-800 dark:bg-surface dark:border-border rounded-2xl p-8 shadow-2xl backdrop-blur-xl">
         <div className="flex justify-center mb-6">
-          <div className="h-16 w-16 rounded-2xl bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
+          <div className="h-16 w-16 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shadow-xs">
             <ShieldCheck className="h-8 w-8" />
           </div>
         </div>
 
-        <h1 className="text-2xl font-bold text-center text-white tracking-tight">
+        <h1 className="text-2xl font-bold text-center text-white dark:text-foreground tracking-tight">
           Workspace Invitation
         </h1>
-        <p className="text-sm text-center text-slate-400 mt-2">
+        <p className="text-sm text-center text-slate-400 dark:text-muted-foreground mt-2">
           Join your team securely on Veritas RAG
         </p>
 
         {loading && (
           <div className="flex flex-col items-center justify-center py-12">
-            <Loader2 className="h-8 w-8 text-indigo-400 animate-spin" />
-            <span className="text-sm text-slate-400 mt-3">Verifying invitation token...</span>
+            <Loader2 className="h-8 w-8 text-primary animate-spin" />
+            <span className="text-sm text-slate-400 dark:text-muted-foreground mt-3">Verifying invitation token...</span>
           </div>
         )}
 
@@ -117,37 +117,37 @@ export const AcceptInvitationPage: React.FC = () => {
 
         {!loading && invitationData && !success && (
           <div className="mt-6 space-y-4">
-            <div className="p-4 rounded-xl bg-slate-800/60 border border-slate-750 space-y-3">
-              <div className="flex items-center justify-between text-xs text-slate-400">
+            <div className="p-4 rounded-xl bg-slate-800/60 border border-slate-750 dark:bg-surface-elevated/80 dark:border-border-subtle space-y-3">
+              <div className="flex items-center justify-between text-xs text-slate-400 dark:text-muted-foreground">
                 <span className="flex items-center gap-1.5">
-                  <Building2 className="h-4 w-4 text-indigo-400" />
+                  <Building2 className="h-4 w-4 text-primary" />
                   Workspace
                 </span>
-                <span className="font-semibold text-slate-200">
+                <span className="font-semibold text-slate-200 dark:text-foreground">
                   {invitationData.workspace_name}
                 </span>
               </div>
-              <div className="flex items-center justify-between text-xs text-slate-400">
+              <div className="flex items-center justify-between text-xs text-slate-400 dark:text-muted-foreground">
                 <span className="flex items-center gap-1.5">
-                  <UserCheck className="h-4 w-4 text-indigo-400" />
+                  <UserCheck className="h-4 w-4 text-primary" />
                   Assigned Role
                 </span>
-                <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-indigo-900/60 text-indigo-300 border border-indigo-700/50">
+                <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-primary/10 text-primary border border-primary/20">
                   {invitationData.role}
                 </span>
               </div>
               {invitationData.email && (
-                <div className="flex items-center justify-between text-xs text-slate-400">
+                <div className="flex items-center justify-between text-xs text-slate-400 dark:text-muted-foreground">
                   <span>Invited Email</span>
-                  <span className="text-slate-300 font-mono text-xs">
+                  <span className="text-slate-300 dark:text-foreground/90 font-mono text-xs">
                     {invitationData.email}
                   </span>
                 </div>
               )}
               {invitationData.inviter_email && (
-                <div className="flex items-center justify-between text-xs text-slate-400">
+                <div className="flex items-center justify-between text-xs text-slate-400 dark:text-muted-foreground">
                   <span>Invited By</span>
-                  <span className="text-slate-300 font-mono text-xs">
+                  <span className="text-slate-300 dark:text-foreground/90 font-mono text-xs">
                     {invitationData.inviter_email}
                   </span>
                 </div>
@@ -157,7 +157,7 @@ export const AcceptInvitationPage: React.FC = () => {
             <button
               onClick={handleAccept}
               disabled={accepting}
-              className="w-full py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 disabled:opacity-50 text-white font-medium text-sm flex items-center justify-center gap-2 transition-all shadow-lg shadow-indigo-600/20"
+              className="w-full py-3 px-4 rounded-xl bg-primary hover:bg-primary-hover active:bg-primary/90 disabled:opacity-50 text-primary-foreground font-semibold text-sm flex items-center justify-center gap-2 transition-all shadow-lg shadow-primary/20 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 focus:ring-offset-slate-900 dark:focus:ring-offset-surface"
             >
               {accepting ? (
                 <>

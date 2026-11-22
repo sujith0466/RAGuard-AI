@@ -71,7 +71,7 @@ export function ChunkListTable({
                   key={chunk.id}
                   className="hover:bg-border/40 transition-colors group"
                 >
-                  <td className="py-3 px-4 font-mono font-bold text-indigo-400 text-xs">
+                  <td className="py-3 px-4 font-mono font-bold text-primary text-xs">
                     #{chunk.chunk_index}
                   </td>
                   <td className="py-3 px-4">
@@ -85,7 +85,7 @@ export function ChunkListTable({
                         {chunk.section_path.map((pathItem, idx) => (
                           <React.Fragment key={idx}>
                             {idx > 0 && <ChevronRight className="w-2.5 h-2.5 text-muted-foreground shrink-0" />}
-                            <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-border text-indigo-300 border border-border truncate max-w-[120px]">
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-border text-foreground border border-border truncate max-w-[120px]">
                               {pathItem}
                             </span>
                           </React.Fragment>
@@ -96,7 +96,7 @@ export function ChunkListTable({
                     )}
                   </td>
                   <td className="py-3 px-4 text-center">
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-indigo-500/10 border border-indigo-500/20 text-indigo-400">
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-primary/10 border border-primary/20 text-primary">
                       {chunk.strategy_used}
                     </span>
                   </td>
@@ -118,7 +118,7 @@ export function ChunkListTable({
                       variant="ghost"
                       size="sm"
                       onClick={() => onSelectChunk(chunk)}
-                      className="p-1.5 text-muted-foreground hover:text-indigo-400 hover:bg-indigo-500/10 rounded-lg"
+                      className="p-1.5 text-muted-foreground hover:text-primary hover:bg-primary/10 rounded-lg"
                       title="Inspect Chunk Details"
                     >
                       <Eye className="w-4 h-4" />

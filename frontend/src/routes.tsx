@@ -80,6 +80,7 @@ import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { getSafeRedirectUrl } from '@/utils/redirect'
 import { AnimatePresence } from 'framer-motion'
 import { MarketingThemeProvider } from '@/providers/MarketingThemeProvider'
+import { WorkspaceThemeProvider } from '@/providers/WorkspaceThemeProvider'
 
 import { PostAuthenticationRouteResolver } from '@/components/auth/PostAuthenticationRouteResolver'
 import { BackendUnavailableBanner } from '@/components/auth'
@@ -280,7 +281,9 @@ export const router = createBrowserRouter([
         path: '/onboarding',
         element: (
           <OnboardingRoute>
-            <WorkspaceOnboardingPage />
+            <WorkspaceThemeProvider>
+              <WorkspaceOnboardingPage />
+            </WorkspaceThemeProvider>
           </OnboardingRoute>
         ),
       },
@@ -288,7 +291,9 @@ export const router = createBrowserRouter([
         path: '/workspaces/new',
         element: (
           <ProtectedRoute requireWorkspace={false}>
-            <CreateWorkspace />
+            <WorkspaceThemeProvider>
+              <CreateWorkspace />
+            </WorkspaceThemeProvider>
           </ProtectedRoute>
         ),
       },
@@ -296,7 +301,9 @@ export const router = createBrowserRouter([
         path: '/workspaces/join',
         element: (
           <ProtectedRoute requireWorkspace={false}>
-            <JoinWorkspacePage />
+            <WorkspaceThemeProvider>
+              <JoinWorkspacePage />
+            </WorkspaceThemeProvider>
           </ProtectedRoute>
         ),
       },
@@ -382,7 +389,11 @@ export const router = createBrowserRouter([
       },
       {
         path: '/invitations/accept',
-        element: <AcceptInvitationPage />,
+        element: (
+          <WorkspaceThemeProvider>
+            <AcceptInvitationPage />
+          </WorkspaceThemeProvider>
+        ),
       },
       {
         path: '*',

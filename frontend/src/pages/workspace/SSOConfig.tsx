@@ -47,14 +47,14 @@ export const SSOConfigPage: React.FC = () => {
               <div className="text-sm text-gray-600 dark:text-gray-400">
                 <p>Type: <span className="font-medium">{idp.type}</span></p>
                 <p>Issuer: <span className="font-medium">{idp.entity_id_issuer}</span></p>
-                {idp.jit_enabled && <p className="text-blue-500 text-xs mt-1">JIT Enabled</p>}
+                {idp.jit_enabled && <p className="text-primary text-xs mt-1">JIT Enabled</p>}
               </div>
             </li>
           ))}
         </ul>
       )}
 
-      <button onClick={() => {}} className="mt-6 bg-blue-600 hover:bg-blue-700 text-white font-medium px-4 py-2 rounded transition-colors shadow-sm">
+      <button onClick={() => {}} className="mt-6 bg-primary hover:bg-primary-hover text-primary-foreground font-medium px-4 py-2 rounded transition-colors shadow-sm">
         Configure SSO
       </button>
     </div>

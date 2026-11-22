@@ -43,14 +43,14 @@ export const WorkspaceDomainsPage: React.FC = () => {
                 <span className={`ml-3 px-2 py-1 text-xs rounded-full ${d.status === 'VERIFIED' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'}`}>
                   {d.status}
                 </span>
-                {d.is_primary && <span className="ml-2 text-xs text-blue-500 font-bold">PRIMARY</span>}
+                {d.is_primary && <span className="ml-2 text-xs text-primary font-bold">PRIMARY</span>}
               </div>
             </li>
           ))}
         </ul>
       )}
 
-      <button onClick={() => {}} className="mt-6 bg-blue-600 hover:bg-blue-700 text-white font-medium px-4 py-2 rounded transition-colors shadow-sm">
+      <button onClick={() => {}} className="mt-6 bg-primary hover:bg-primary-hover text-primary-foreground font-medium px-4 py-2 rounded transition-colors shadow-sm">
         Add Domain
       </button>
     </div>

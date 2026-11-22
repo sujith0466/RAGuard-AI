@@ -37,7 +37,7 @@ export function ChunkMetricsCard({ metrics, isLoading }: ChunkMetricsCardProps) 
           <p className="text-2xl font-bold text-foreground mt-1">{totalChunks.toLocaleString()}</p>
           <p className="text-xs text-muted-foreground mt-1">Across active documents</p>
         </div>
-        <div className="w-12 h-12 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
+        <div className="w-12 h-12 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
           <Layers className="w-6 h-6" />
         </div>
       </motion.div>

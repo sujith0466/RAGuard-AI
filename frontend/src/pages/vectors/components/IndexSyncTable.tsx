@@ -65,7 +65,7 @@ export function IndexSyncTable({
   if (isLoading) {
     return (
       <div className="rounded-xl border border-border bg-surface/60 p-12 text-center">
-        <RefreshCw className="mx-auto h-8 w-8 animate-spin text-indigo-400" />
+        <RefreshCw className="mx-auto h-8 w-8 animate-spin text-primary" />
         <p className="mt-3 text-sm font-medium text-foreground">Loading index records...</p>
       </div>
     )
@@ -107,7 +107,7 @@ export function IndexSyncTable({
                   <td className="px-4 py-3 text-muted-foreground">
                     {rec.document_version_id.slice(0, 8)}...
                   </td>
-                  <td className="px-4 py-3 text-indigo-300">{rec.collection_name}</td>
+                  <td className="px-4 py-3 text-foreground">{rec.collection_name}</td>
                   <td className="px-4 py-3 font-semibold text-foreground">
                     {rec.points_count.toLocaleString()}
                   </td>
@@ -132,7 +132,7 @@ export function IndexSyncTable({
                           setIsInspectorOpen(true)
                         }}
                         title="Inspect indexed payload JSON"
-                        className="h-8 px-2 text-indigo-400 hover:text-indigo-300 hover:bg-indigo-500/10"
+                        className="h-8 px-2 text-primary hover:text-primary-hover hover:bg-primary/10"
                       >
                         <Code className="w-4 h-4 mr-1" />
                         Payload

@@ -40,7 +40,7 @@ export function TokenUsageChart({ metrics, isLoading }: TokenUsageChartProps) {
         >
           <div className="flex items-center justify-between">
             <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Token Quota</p>
-            <div className="w-10 h-10 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
+            <div className="w-10 h-10 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
               <Zap className="w-5 h-5" />
             </div>
           </div>
@@ -51,7 +51,7 @@ export function TokenUsageChart({ metrics, isLoading }: TokenUsageChartProps) {
             <div className="w-full bg-border rounded-full h-1.5 mt-2.5 overflow-hidden">
               <div
                 className={`h-full transition-all duration-500 ${
-                  usagePercent > 80 ? 'bg-amber-500' : 'bg-indigo-500'
+                  usagePercent > 80 ? 'bg-amber-500' : 'bg-primary'
                 }`}
                 style={{ width: `${usagePercent}%` }}
               />
@@ -106,9 +106,9 @@ export function TokenUsageChart({ metrics, isLoading }: TokenUsageChartProps) {
               </p>
             </div>
             <div className="text-right border-l border-border pl-4">
-              <p className="text-2xl font-bold text-indigo-400">{activeCount.toLocaleString()}</p>
+              <p className="text-2xl font-bold text-primary">{activeCount.toLocaleString()}</p>
               <p className="text-xs text-muted-foreground mt-1 flex items-center justify-end gap-1">
-                <Clock className="w-3.5 h-3.5 text-indigo-400 animate-spin" /> In Progress
+                <Clock className="w-3.5 h-3.5 text-primary animate-spin" /> In Progress
               </p>
             </div>
           </div>

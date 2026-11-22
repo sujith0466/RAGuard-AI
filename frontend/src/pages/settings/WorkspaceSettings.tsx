@@ -836,7 +836,7 @@ export function WorkspaceSettings() {
                 </div>
               </div>
               {publicId && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono font-semibold bg-indigo-500/10 text-indigo-400 border border-indigo-500/25">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono font-semibold bg-primary/10 text-primary border border-primary/20">
                   ID: {publicId}
                 </span>
               )}
@@ -942,7 +942,7 @@ export function WorkspaceSettings() {
           <Card className="p-6 border border-border/80 shadow-xs hover:border-border transition-colors">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-border/60 pb-4 mb-5">
               <div className="flex items-center gap-3">
-                <div className="p-2.5 bg-indigo-500/10 rounded-lg text-indigo-400">
+                <div className="p-2.5 bg-primary/10 rounded-lg text-primary">
                   <KeyRound className="w-5 h-5" />
                 </div>
                 <div>
@@ -1141,7 +1141,7 @@ export function WorkspaceSettings() {
                         onClick={() => handleGenerateJoinCode(false)}
                         size="sm"
                         disabled={generatingCode}
-                        className="flex items-center space-x-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs shrink-0"
+                        className="flex items-center space-x-1.5 bg-primary hover:bg-primary-hover text-primary-foreground text-xs shrink-0"
                       >
                         {generatingCode ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <KeyRound className="h-3.5 w-3.5" />}
                         <span>Generate Join Code</span>

@@ -37,7 +37,7 @@ export function PayloadInspectorModal({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-border px-6 py-4 bg-background/50">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
+            <div className="w-8 h-8 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
               <Code className="w-4 h-4" />
             </div>
             <div>
@@ -57,9 +57,9 @@ export function PayloadInspectorModal({
 
         {/* Content */}
         <div className="p-6 space-y-4">
-          <div className="flex items-center justify-between bg-indigo-500/10 border border-indigo-500/20 rounded-lg p-3">
+          <div className="flex items-center justify-between bg-primary/10 border border-primary/20 rounded-lg p-3">
             <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-indigo-400" />
+              <ShieldCheck className="w-4 h-4 text-primary" />
               <span className="text-xs font-medium text-foreground">
                 Multi-Tenant Payload Filter Enforced
               </span>
@@ -80,7 +80,7 @@ export function PayloadInspectorModal({
               <span className="text-muted-foreground block mb-1 flex items-center gap-1">
                 <Hash className="w-3 h-3 text-muted-foreground" /> Points Count
               </span>
-              <span className="font-semibold text-indigo-300">
+              <span className="font-semibold text-foreground">
                 {metadataRecord.points_count.toLocaleString()} vectors
               </span>
             </div>
@@ -90,7 +90,7 @@ export function PayloadInspectorModal({
             <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">
               Standardized Qdrant Point Payload JSON
             </label>
-            <pre className="p-4 rounded-lg bg-background border border-border/80 text-xs font-mono text-indigo-200 overflow-x-auto leading-relaxed">
+            <pre className="p-4 rounded-lg bg-background border border-border/80 text-xs font-mono text-foreground/90 overflow-x-auto leading-relaxed">
               {JSON.stringify(simulatedPayloadStructure, null, 2)}
             </pre>
           </div>

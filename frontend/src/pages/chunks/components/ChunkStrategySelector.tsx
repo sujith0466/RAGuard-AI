@@ -41,7 +41,7 @@ export function ChunkStrategySelector({
       className="bg-surface/80 backdrop-blur border border-border rounded-xl p-6 mb-6 shadow-xl"
     >
       <div className="flex items-center gap-3 mb-4 pb-4 border-b border-border/80">
-        <div className="w-10 h-10 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
+        <div className="w-10 h-10 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
           <Sliders className="w-5 h-5" />
         </div>
         <div>
@@ -60,7 +60,7 @@ export function ChunkStrategySelector({
             value={selectedDocId}
             onChange={(e) => onSelectDocId(e.target.value)}
             disabled={isProcessing}
-            className="w-full bg-background border border-border rounded-lg px-3 py-2.5 text-sm text-foreground focus:outline-none focus:border-indigo-500 transition-colors"
+            className="w-full bg-background border border-border rounded-lg px-3 py-2.5 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary focus:border-primary transition-colors"
           >
             <option value="">-- Select Document --</option>
             {documents.map((doc) => (
@@ -93,13 +93,13 @@ export function ChunkStrategySelector({
                   disabled={isProcessing}
                   className={`p-2.5 rounded-lg border text-left transition-all relative ${
                     isSelected
-                      ? 'bg-indigo-500/10 border-indigo-500 text-foreground shadow-md'
+                      ? 'bg-primary/10 border-primary text-foreground shadow-md'
                       : 'bg-background/60 border-border text-muted-foreground hover:border-border hover:text-foreground'
                   }`}
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold capitalize">{strat.id}</span>
-                    {isSelected && <CheckCircle2 className="w-3.5 h-3.5 text-indigo-400" />}
+                    {isSelected && <CheckCircle2 className="w-3.5 h-3.5 text-primary" />}
                   </div>
                   <p className="text-[10px] text-muted-foreground mt-1 line-clamp-2">{strat.display_name}</p>
                   {isPlaceholder && (
@@ -113,7 +113,7 @@ export function ChunkStrategySelector({
           </div>
           {currentStrategy && (
             <p className="text-xs text-muted-foreground mt-2 bg-background/40 p-2.5 rounded-lg border border-border/60">
-              <span className="font-semibold text-indigo-400">{currentStrategy.display_name}:</span> {currentStrategy.description}
+              <span className="font-semibold text-primary">{currentStrategy.display_name}:</span> {currentStrategy.description}
             </p>
           )}
         </div>
@@ -124,7 +124,7 @@ export function ChunkStrategySelector({
             <div className="mb-4">
               <div className="flex justify-between text-xs font-semibold text-foreground mb-1">
                 <span>Max Characters</span>
-                <span className="text-indigo-400">{maxChars}</span>
+                <span className="text-primary">{maxChars}</span>
               </div>
               <input
                 type="range"
@@ -134,14 +134,14 @@ export function ChunkStrategySelector({
                 value={maxChars}
                 onChange={(e) => setMaxChars(Number(e.target.value))}
                 disabled={isProcessing || currentStrategy?.status !== 'supported'}
-                className="w-full accent-indigo-500 bg-border h-1.5 rounded-lg cursor-pointer"
+                className="w-full accent-primary bg-border h-1.5 rounded-lg cursor-pointer"
               />
             </div>
 
             <div className="mb-4">
               <div className="flex justify-between text-xs font-semibold text-foreground mb-1">
                 <span>Overlap Characters</span>
-                <span className="text-indigo-400">{overlapChars}</span>
+                <span className="text-primary">{overlapChars}</span>
               </div>
               <input
                 type="range"
@@ -151,7 +151,7 @@ export function ChunkStrategySelector({
                 value={overlapChars}
                 onChange={(e) => setOverlapChars(Number(e.target.value))}
                 disabled={isProcessing || currentStrategy?.status !== 'supported'}
-                className="w-full accent-indigo-500 bg-border h-1.5 rounded-lg cursor-pointer"
+                className="w-full accent-primary bg-border h-1.5 rounded-lg cursor-pointer"
               />
             </div>
           </div>
@@ -160,7 +160,7 @@ export function ChunkStrategySelector({
             type="submit"
             variant="default"
             disabled={!selectedDocId || isProcessing || currentStrategy?.status !== 'supported'}
-            className="w-full justify-center gap-2 py-2.5 shadow-lg shadow-indigo-500/20"
+            className="w-full justify-center gap-2 py-2.5 shadow-lg shadow-primary/20"
           >
             <Zap className="w-4 h-4" />
             {isProcessing ? 'Splitting Document...' : 'Execute Chunking Pipeline'}

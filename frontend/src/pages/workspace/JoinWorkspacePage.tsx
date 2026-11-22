@@ -261,32 +261,32 @@ export const JoinWorkspacePage: React.FC = () => {
   const activeError = clientError || error;
 
   return (
-    <div className="min-h-screen bg-slate-950 flex flex-col justify-center items-center py-12 px-4 sm:px-6 lg:px-8 text-slate-100">
+    <div className="min-h-screen bg-slate-950 dark:bg-background flex flex-col justify-center items-center py-12 px-4 sm:px-6 lg:px-8 text-slate-100 dark:text-foreground selection:bg-primary/30 selection:text-primary transition-colors">
       <div className="sm:mx-auto sm:w-full sm:max-w-lg">
         <button
           type="button"
           onClick={() => navigate('/onboarding')}
-          className="inline-flex items-center text-xs font-medium text-slate-400 hover:text-slate-200 transition-colors mb-6 group"
+          className="inline-flex items-center text-xs font-medium text-slate-400 hover:text-slate-200 dark:text-muted-foreground dark:hover:text-foreground transition-colors mb-6 group"
         >
           <ArrowLeft className="h-4 w-4 mr-1.5 transition-transform group-hover:-translate-x-1" />
           Back to Onboarding
         </button>
 
         <div className="flex justify-center mb-4">
-          <div className="h-14 w-14 rounded-2xl bg-primary/20 border border-primary/30 flex items-center justify-center text-primary shadow-inner">
+          <div className="h-14 w-14 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shadow-xs">
             <KeyRound className="h-7 w-7" />
           </div>
         </div>
 
-        <h1 className="text-center text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+        <h1 className="text-center text-2xl sm:text-3xl font-extrabold text-white dark:text-foreground tracking-tight">
           Join an Existing Workspace
         </h1>
-        <p className="mt-2 text-center text-xs sm:text-sm text-slate-400">
+        <p className="mt-2 text-center text-xs sm:text-sm text-slate-400 dark:text-muted-foreground">
           Enter with a Workspace ID, a 6-character Join Code, or an Invitation Token.
         </p>
 
         {/* Mode Selector Tabs */}
-        <div className="mt-6 flex rounded-xl bg-slate-900/90 p-1 border border-slate-800">
+        <div className="mt-6 flex rounded-xl bg-slate-900/90 border border-slate-800 dark:bg-surface dark:border-border p-1 shadow-xs">
           <button
             type="button"
             onClick={() => {
@@ -296,8 +296,8 @@ export const JoinWorkspacePage: React.FC = () => {
             }}
             className={`flex-1 py-2 px-3 rounded-lg text-xs font-medium transition-all flex items-center justify-center space-x-2 ${
               activeTab === 'code'
-                ? 'bg-primary text-primary-foreground shadow'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-primary text-primary-foreground shadow font-semibold'
+                : 'text-slate-400 hover:text-slate-200 dark:text-muted-foreground dark:hover:text-foreground'
             }`}
           >
             <KeyRound className="h-3.5 w-3.5" />
@@ -312,8 +312,8 @@ export const JoinWorkspacePage: React.FC = () => {
             }}
             className={`flex-1 py-2 px-3 rounded-lg text-xs font-medium transition-all flex items-center justify-center space-x-2 ${
               activeTab === 'invitation'
-                ? 'bg-primary text-primary-foreground shadow'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-primary text-primary-foreground shadow font-semibold'
+                : 'text-slate-400 hover:text-slate-200 dark:text-muted-foreground dark:hover:text-foreground'
             }`}
           >
             <Mail className="h-3.5 w-3.5" />
@@ -323,7 +323,7 @@ export const JoinWorkspacePage: React.FC = () => {
       </div>
 
       <div className="mt-6 sm:mx-auto sm:w-full sm:max-w-lg">
-        <div className="bg-slate-900 border border-slate-800 py-8 px-6 shadow-2xl rounded-2xl sm:px-10 backdrop-blur-xl">
+        <div className="bg-slate-900 border border-slate-800 dark:bg-surface dark:border-border py-8 px-6 shadow-2xl rounded-2xl sm:px-10 backdrop-blur-xl">
           {/* Success Banner */}
           {joinSuccess && (
             <div className="mb-6 p-4 rounded-xl bg-emerald-950/40 border border-emerald-800/50 flex items-center space-x-3 text-emerald-200">
@@ -384,7 +384,7 @@ export const JoinWorkspacePage: React.FC = () => {
               <div>
                 <label
                   htmlFor="workspace-identifier"
-                  className="block text-xs font-medium uppercase tracking-wider text-slate-300"
+                  className="block text-xs font-medium uppercase tracking-wider text-slate-300 dark:text-foreground/80"
                 >
                   Workspace ID or Slug <span className="text-primary">*</span>
                 </label>
@@ -405,7 +405,7 @@ export const JoinWorkspacePage: React.FC = () => {
                         handleLookup();
                       }
                     }}
-                    className="block flex-1 px-3.5 py-2.5 bg-slate-950 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent text-sm transition-all"
+                    className="block flex-1 px-3.5 py-2.5 bg-slate-950 border border-slate-700/80 dark:bg-surface dark:border-border rounded-xl text-white dark:text-foreground placeholder-slate-500 dark:placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary text-sm transition-all"
                     placeholder="e.g. ACME-7X92 or acme-ai"
                     disabled={isLoading || isSubmitting}
                   />
@@ -413,27 +413,27 @@ export const JoinWorkspacePage: React.FC = () => {
                     type="button"
                     onClick={() => handleLookup()}
                     disabled={isLookingUp || !workspaceIdentifier.trim() || isLoading}
-                    className="px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-medium text-slate-200 transition-colors disabled:opacity-50 flex items-center space-x-1.5"
+                    className="px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 dark:bg-surface-elevated dark:hover:bg-muted dark:border-border rounded-xl text-xs font-medium text-slate-200 dark:text-foreground transition-colors disabled:opacity-50 flex items-center space-x-1.5 focus:outline-none focus:ring-2 focus:ring-primary"
                   >
                     {isLookingUp ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
                     <span>Lookup</span>
                   </button>
                 </div>
-                <p className="mt-1.5 text-xs text-slate-500">
+                <p className="mt-1.5 text-xs text-slate-500 dark:text-muted-foreground">
                   Enter the public identifier or URL slug provided by the workspace admin.
                 </p>
               </div>
 
               {/* Workspace Preview Badge */}
               {preview && (
-                <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center justify-between">
+                <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 dark:bg-surface-elevated/80 dark:border-border-subtle flex items-center justify-between">
                   <div className="flex items-center space-x-3">
                     <div className="h-10 w-10 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
                       <Building2 className="h-5 w-5" />
                     </div>
                     <div>
-                      <div className="text-sm font-semibold text-white">{preview.workspace_name}</div>
-                      <div className="text-xs text-slate-400">
+                      <div className="text-sm font-semibold text-white dark:text-foreground">{preview.workspace_name}</div>
+                      <div className="text-xs text-slate-400 dark:text-muted-foreground">
                         {preview.workspace_id} &bull; {preview.default_join_role}
                       </div>
                     </div>
@@ -457,12 +457,12 @@ export const JoinWorkspacePage: React.FC = () => {
                 <div className="flex items-center justify-between">
                   <label
                     htmlFor="join-code"
-                    className="block text-xs font-medium uppercase tracking-wider text-slate-300"
+                    className="block text-xs font-medium uppercase tracking-wider text-slate-300 dark:text-foreground/80"
                   >
                     Join Code {preview?.requires_join_code && <span className="text-primary">*</span>}
                   </label>
                   {!preview?.requires_join_code && (
-                    <span className="text-[11px] text-slate-500">Optional for open workspaces</span>
+                    <span className="text-[11px] text-slate-500 dark:text-muted-foreground">Optional for open workspaces</span>
                   )}
                 </div>
                 <div className="mt-2">
@@ -483,13 +483,13 @@ export const JoinWorkspacePage: React.FC = () => {
                         setJoinCode(`VR-${val}`);
                       }
                     }}
-                    className="block w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent text-sm font-mono tracking-wider transition-all uppercase"
+                    className="block w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700/80 dark:bg-surface dark:border-border rounded-xl text-white dark:text-foreground placeholder-slate-500 dark:placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary text-sm font-mono tracking-wider transition-all uppercase"
                     placeholder="VR-XXXXXX"
                     disabled={isLoading || isSubmitting}
                   />
                 </div>
-                <p className="mt-1.5 text-xs text-slate-500">
-                  Format: <code className="text-slate-400">VR-XXXXXX</code> (6 Crockford Base32 characters, excluding 0, O, 1, I, L).
+                <p className="mt-1.5 text-xs text-slate-500 dark:text-muted-foreground">
+                  Format: <code className="text-slate-400 dark:text-muted-foreground font-mono">VR-XXXXXX</code> (6 Crockford Base32 characters, excluding 0, O, 1, I, L).
                 </p>
               </div>
 
@@ -497,7 +497,7 @@ export const JoinWorkspacePage: React.FC = () => {
                 <button
                   type="submit"
                   disabled={isLoading || isSubmitting || !workspaceIdentifier.trim()}
-                  className="w-full flex justify-center items-center py-2.5 px-4 border border-transparent rounded-xl shadow-lg text-sm font-semibold text-primary-foreground bg-primary hover:bg-primary-hover focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-slate-900 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                  className="w-full flex justify-center items-center py-2.5 px-4 border border-transparent rounded-xl shadow-lg text-sm font-semibold text-primary-foreground bg-primary hover:bg-primary-hover focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-slate-900 dark:focus:ring-offset-surface focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed transition-all"
                 >
                   {isLoading || isSubmitting ? (
                     <span className="flex items-center space-x-2">
@@ -521,7 +521,7 @@ export const JoinWorkspacePage: React.FC = () => {
               <div>
                 <label
                   htmlFor="invitation-token"
-                  className="block text-xs font-medium uppercase tracking-wider text-slate-300"
+                  className="block text-xs font-medium uppercase tracking-wider text-slate-300 dark:text-foreground/80"
                 >
                   Invitation Token <span className="text-primary">*</span>
                 </label>
@@ -542,7 +542,7 @@ export const JoinWorkspacePage: React.FC = () => {
                         handleVerifyInvite();
                       }
                     }}
-                    className="block flex-1 px-3.5 py-2.5 bg-slate-950 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent text-sm font-mono text-xs transition-all"
+                    className="block flex-1 px-3.5 py-2.5 bg-slate-950 border border-slate-700/80 dark:bg-surface dark:border-border rounded-xl text-white dark:text-foreground placeholder-slate-500 dark:placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary text-sm font-mono text-xs transition-all"
                     placeholder="Paste your invitation token (sec_inv_...)"
                     disabled={isLoading || isSubmitting}
                   />
@@ -550,34 +550,34 @@ export const JoinWorkspacePage: React.FC = () => {
                     type="button"
                     onClick={() => handleVerifyInvite()}
                     disabled={isVerifyingInvite || !invitationToken.trim() || isLoading}
-                    className="px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-medium text-slate-200 transition-colors disabled:opacity-50 flex items-center space-x-1.5"
+                    className="px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 dark:bg-surface-elevated dark:hover:bg-muted dark:border-border rounded-xl text-xs font-medium text-slate-200 dark:text-foreground transition-colors disabled:opacity-50 flex items-center space-x-1.5 focus:outline-none focus:ring-2 focus:ring-primary"
                   >
                     {isVerifyingInvite ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
                     <span>Verify</span>
                   </button>
                 </div>
-                <p className="mt-1.5 text-xs text-slate-500">
+                <p className="mt-1.5 text-xs text-slate-500 dark:text-muted-foreground">
                   Provided in your email invitation link or directly by an administrator.
                 </p>
               </div>
 
               {/* Invitation Preview Card */}
               {invitationPreview && (
-                <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2">
+                <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 dark:bg-surface-elevated/80 dark:border-border-subtle space-y-2">
                   <div className="flex items-center space-x-3">
                     <div className="h-10 w-10 rounded-lg bg-emerald-600/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
                       <Building2 className="h-5 w-5" />
                     </div>
                     <div>
-                      <div className="text-sm font-semibold text-white">{invitationPreview.workspace_name}</div>
-                      <div className="text-xs text-slate-400">
-                        Assigned Role: <span className="text-slate-200 font-medium">{invitationPreview.role}</span>
+                      <div className="text-sm font-semibold text-white dark:text-foreground">{invitationPreview.workspace_name}</div>
+                      <div className="text-xs text-slate-400 dark:text-muted-foreground">
+                        Assigned Role: <span className="text-slate-200 dark:text-foreground font-medium">{invitationPreview.role}</span>
                       </div>
                     </div>
                   </div>
                   {invitationPreview.email && (
-                    <div className="text-xs text-slate-400 pt-1 border-t border-slate-800/80">
-                      Invited Email: <span className="text-slate-300">{invitationPreview.email}</span>
+                    <div className="text-xs text-slate-400 dark:text-muted-foreground pt-1 border-t border-slate-800/80 dark:border-border-subtle">
+                      Invited Email: <span className="text-slate-300 dark:text-foreground/90">{invitationPreview.email}</span>
                     </div>
                   )}
                 </div>
@@ -587,7 +587,7 @@ export const JoinWorkspacePage: React.FC = () => {
                 <button
                   type="submit"
                   disabled={isLoading || isSubmitting || !invitationToken.trim()}
-                  className="w-full flex justify-center items-center py-2.5 px-4 border border-transparent rounded-xl shadow-lg text-sm font-semibold text-primary-foreground bg-primary hover:bg-primary-hover focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-slate-900 focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                  className="w-full flex justify-center items-center py-2.5 px-4 border border-transparent rounded-xl shadow-lg text-sm font-semibold text-primary-foreground bg-primary hover:bg-primary-hover focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-slate-900 dark:focus:ring-offset-surface focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed transition-all"
                 >
                   {isLoading || isSubmitting ? (
                     <span className="flex items-center space-x-2">

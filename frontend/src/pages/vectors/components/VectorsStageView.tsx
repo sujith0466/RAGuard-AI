@@ -326,7 +326,7 @@ export function VectorsStageView() {
               size="sm"
               onClick={handleTriggerSync}
               disabled={isSyncing || isLoadingRecords}
-              className="bg-indigo-600 hover:bg-indigo-500 text-white flex items-center gap-1.5 self-start md:self-auto shrink-0"
+              className="flex items-center gap-1.5 self-start md:self-auto shrink-0"
             >
               {isSyncing ? (
                 <>

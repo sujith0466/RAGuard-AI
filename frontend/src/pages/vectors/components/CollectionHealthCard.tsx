@@ -17,7 +17,7 @@ export function CollectionHealthCard({ collection, status = 'ONLINE' }: Collecti
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
+              <div className="w-10 h-10 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
                 <Database className="w-5 h-5" />
               </div>
               <div>
@@ -43,7 +43,7 @@ export function CollectionHealthCard({ collection, status = 'ONLINE' }: Collecti
           <div className="grid grid-cols-2 gap-3 bg-background/40 border border-border/60 rounded-lg p-3">
             <div className="flex flex-col">
               <span className="text-xs text-muted-foreground flex items-center gap-1.5 font-medium">
-                <Layers className="w-3.5 h-3.5 text-indigo-400" />
+                <Layers className="w-3.5 h-3.5 text-primary" />
                 Total Points
               </span>
               <span className="text-lg font-bold text-foreground mt-1">
@@ -61,12 +61,12 @@ export function CollectionHealthCard({ collection, status = 'ONLINE' }: Collecti
             </div>
           </div>
 
-          <div className="flex items-center justify-between text-xs text-muted-foreground bg-indigo-500/5 border border-indigo-500/10 rounded-md px-3 py-2">
+          <div className="flex items-center justify-between text-xs text-muted-foreground bg-primary/5 border border-primary/10 rounded-md px-3 py-2">
             <span className="flex items-center gap-1.5">
-              <HardDrive className="w-3.5 h-3.5 text-indigo-400" />
+              <HardDrive className="w-3.5 h-3.5 text-primary" />
               Scalar Quantization:
             </span>
-            <span className="font-semibold text-indigo-300">INT8 Enabled (75% RAM Saved)</span>
+            <span className="font-semibold text-primary">INT8 Enabled (75% RAM Saved)</span>
           </div>
         </CardContent>
       </Card>
