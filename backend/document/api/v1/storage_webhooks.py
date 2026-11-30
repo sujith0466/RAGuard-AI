@@ -16,9 +16,11 @@ import structlog
 
 from backend.api.v1.schemas.common import ResponseMetadata, SuccessResponse
 from backend.cache.client import get_redis_client
-from backend.core.dependencies.auth import get_optional_user
+from backend.core.auth.context import UserContext
+from backend.core.dependencies.auth import get_current_user
 from backend.core.dependencies.database import get_db
 from backend.core.dependencies.rbac import require_role
+from backend.core.dependencies.workspace import get_workspace_member_or_raise
 from backend.document.repositories.document_repository import DocumentRepository
 from backend.document.repositories.event_repository import DocumentEventRepository
 from backend.document.repositories.job_audit_repository import JobAuditRepository
@@ -62,14 +64,9 @@ class ClientUploadCompleteRequest(BaseModel):
 
 
 def _get_storage_provider():
-    import os
-    provider_type = os.getenv("STORAGE_PROVIDER", "local").lower()
-    if provider_type == "s3":
-        bucket = os.getenv("S3_BUCKET_NAME", "raguard-docs")
-        region = os.getenv("AWS_REGION", "us-east-1")
-        endpoint = os.getenv("S3_ENDPOINT_URL", None)
-        return S3StorageProvider(bucket=bucket, region=region, endpoint_url=endpoint)
-    return LocalStorageProvider()
+    from backend.document.storage.factory import StorageProviderFactory
+
+    return StorageProviderFactory.get_provider()
 
 
 async def _get_s3_event_service(session: AsyncSession) -> S3EventService:
@@ -105,12 +102,13 @@ async def _get_s3_event_service(session: AsyncSession) -> S3EventService:
 async def generate_presigned_upload(
     workspace_id: uuid.UUID,
     payload: PresignedUploadRequest,
-    user: Any | None = Depends(get_optional_user),
+    user: UserContext = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
     _=Depends(require_role(["admin", "owner", "member"])),
 ) -> SuccessResponse[PresignedUploadResponse]:
     """Generate a direct-to-S3 presigned upload URL for high-throughput ingress."""
-    user_id = getattr(user, "id", None) if user else None
+    await get_workspace_member_or_raise(workspace_id, user, session)
+    user_id = getattr(user, "id", None)
     service = await _get_s3_event_service(session)
 
     res = await service.generate_presigned_upload(
@@ -141,10 +139,12 @@ async def client_upload_complete(
     workspace_id: uuid.UUID,
     document_id: uuid.UUID,
     payload: ClientUploadCompleteRequest,
+    user: UserContext = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
     _=Depends(require_role(["admin", "owner", "member"])),
 ) -> SuccessResponse[dict[str, Any]]:
     """Acknowledge client-side S3 PUT completion and enqueue background processing."""
+    await get_workspace_member_or_raise(workspace_id, user, session)
     service = await _get_s3_event_service(session)
     result = await service.handle_client_upload_complete(
         document_id=document_id,
@@ -167,29 +167,14 @@ async def handle_s3_webhook(
     request: Request,
     session: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """Process incoming AWS S3 ObjectCreated / EventBridge notifications."""
-    body = await request.json()
-    service = await _get_s3_event_service(session)
+    """Process incoming AWS S3 ObjectCreated / EventBridge notifications.
 
-    results = []
-    # Standard AWS S3 notification JSON structure contains 'Records'
-    records = body.get("Records", [])
-    for rec in records:
-        s3_data = rec.get("s3", {})
-        bucket = s3_data.get("bucket", {}).get("name", "")
-        obj_key = s3_data.get("object", {}).get("key", "")
-        etag = s3_data.get("object", {}).get("eTag", "")
-        size = s3_data.get("object", {}).get("size", 0)
+    Fail-closed until a verified webhook authentication provider (AWS SNS, EventBridge, or MinIO) is configured.
+    """
+    from fastapi import HTTPException
 
-        if bucket and obj_key:
-            res = await service.handle_s3_object_created(
-                bucket=bucket,
-                object_key=obj_key,
-                etag=etag,
-                size_bytes=size,
-                session=session,
-            )
-            results.append(res)
-
-    await session.commit()
-    return {"status": "processed", "results": results}
+    logger.warning("Rejected S3 webhook request: no webhook authentication provider configured (fail-closed)")
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="S3 event webhook authentication provider is not configured; endpoint is disabled (fail-closed).",
+    )

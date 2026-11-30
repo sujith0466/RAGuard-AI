@@ -73,7 +73,22 @@ class PDFExtractor(BaseExtractor):
             # Offload synchronous, CPU-bound PDF extraction to worker thread to avoid blocking event loop
             extracted_pages, page_count, metadata = await asyncio.to_thread(_extract_sync)
 
-            full_text = "\n\n".join(extracted_pages).strip()
+            full_parts: list[str] = []
+            page_spans: list[dict[str, int]] = []
+            cursor = 0
+            for idx, page_txt in enumerate(extracted_pages, start=1):
+                cleaned_page = page_txt.strip()
+                if cleaned_page:
+                    if full_parts:
+                        cursor += 2  # "\n\n" separator
+                    start_char = cursor
+                    end_char = start_char + len(cleaned_page)
+                    page_spans.append({"page": idx, "start_char": start_char, "end_char": end_char})
+                    full_parts.append(cleaned_page)
+                    cursor = end_char
+            full_text = "\n\n".join(full_parts).strip()
+            if page_spans:
+                metadata["page_spans"] = page_spans
             words = full_text.split()
             word_count = len(words)
 

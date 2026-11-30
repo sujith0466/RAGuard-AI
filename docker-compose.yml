@@ -14,7 +14,20 @@ services:
       - .env
     environment:
       - ENVIRONMENT=production
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-raguard}:${POSTGRES_PASSWORD:-raguard}@postgres:5432/${POSTGRES_DB:-raguard_db}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/1
+      - CELERY_RESULT_BACKEND=redis://redis:6379/2
       - QDRANT_URL=http://qdrant:6333
+      - UVICORN_WORKERS=${UVICORN_WORKERS:-1}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-}
+      - APP_SECRET_KEY=${APP_SECRET_KEY:-}
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL:-noreply@raguard.ai}
+      - SMTP_TLS_MODE=${SMTP_TLS_MODE:-starttls}
     volumes:
       - app_data:/app/data
     depends_on:
@@ -47,13 +60,23 @@ services:
       dockerfile: Dockerfile
       target: runtime
     image: veritas-rag:1.0.0
-    command: celery -A backend.tasks.celery_app worker -l info -Q ingestion,indexing,embeddings,retrieval,default,retention,webhooks,high,medium,folders.critical,folders.purge,jobs.high,jobs.default,health
+    command: celery -A backend.tasks.celery_app worker -l info -c ${CELERY_CONCURRENCY:-1} -Q ingestion,indexing,embeddings,retrieval,default,retention,webhooks,high,medium,folders.critical,folders.purge,jobs.high,jobs.default,jobs.dlq,health,evaluation,ai
     env_file:
       - .env
     environment:
       - ENVIRONMENT=production
       - PYTHONPATH=/app
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-raguard}:${POSTGRES_PASSWORD:-raguard}@postgres:5432/${POSTGRES_DB:-raguard_db}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/1
+      - CELERY_RESULT_BACKEND=redis://redis:6379/2
       - QDRANT_URL=http://qdrant:6333
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL:-noreply@raguard.ai}
+      - SMTP_TLS_MODE=${SMTP_TLS_MODE:-starttls}
     volumes:
       - app_data:/app/data
     depends_on:
@@ -85,6 +108,9 @@ services:
     environment:
       - ENVIRONMENT=production
       - PYTHONPATH=/app
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/1
+      - CELERY_RESULT_BACKEND=redis://redis:6379/2
     volumes:
       - app_data:/app/data
     depends_on:

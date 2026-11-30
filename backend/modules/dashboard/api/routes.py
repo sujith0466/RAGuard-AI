@@ -199,7 +199,10 @@ async def get_trends_by_tenant(
 async def export_audit(
     request: Request,
     body: AuditExportRequestDTO,
+    user: UserContext = Depends(get_current_user),
     svc: AuditExportService = Depends(get_audit_service),
 ) -> SuccessResponse[AuditExportBundleDTO]:
+    if user.tenant_id != body.tenant_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-tenant access forbidden.")
     data = await svc.generate_export(body)
     return SuccessResponse(data=data, metadata=_meta(request))

@@ -261,16 +261,40 @@ class AdmissionControlMiddleware(BaseHTTPMiddleware):
 
         stop_event = asyncio.Event()
         heartbeat_task = asyncio.create_task(self._heartbeat_loop(writer_token, stop_event))
+        released = False
+
+        async def _cleanup_lease() -> None:
+            nonlocal released
+            if not released:
+                released = True
+                stop_event.set()
+                heartbeat_task.cancel()
+                try:
+                    await heartbeat_task
+                except asyncio.CancelledError:
+                    pass
+                await self._release_writer(writer_token)
 
         try:
             request.state.writer_token = writer_token
             response = await call_next(request)
+            if hasattr(response, "body_iterator") and response.body_iterator is not None and (
+                "/stream" in request.url.path
+                or "text/event-stream" in (response.headers.get("content-type", ""))
+            ):
+                orig_iterator = response.body_iterator
+
+                async def _wrapped_iterator():
+                    try:
+                        async for chunk in orig_iterator:
+                            yield chunk
+                    finally:
+                        await _cleanup_lease()
+
+                response.body_iterator = _wrapped_iterator()
+                return response
+            await _cleanup_lease()
             return response
-        finally:
-            stop_event.set()
-            heartbeat_task.cancel()
-            try:
-                await heartbeat_task
-            except asyncio.CancelledError:
-                pass
-            await self._release_writer(writer_token)
+        except BaseException:
+            await _cleanup_lease()
+            raise

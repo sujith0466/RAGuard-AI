@@ -61,10 +61,63 @@ class TableChunkSplitter(BaseChunkSplitter):
             header_prefix = f"{header_row}\n"
 
         dtos: list[ChunkDTO] = []
+        if not data_rows:
+            chunk_content = header_prefix.strip()
+            return [
+                ChunkDTO(
+                    chunk_index=0,
+                    content=chunk_content,
+                    character_count=len(chunk_content),
+                    token_count=estimate_token_count(chunk_content),
+                    metadata_json={
+                        **base_meta,
+                        "has_table_headers": True,
+                        "header_row": header_row,
+                    },
+                )
+            ]
+
         current_rows: list[str] = []
         current_len = len(header_prefix)
+        row_budget = max(1, max_characters - len(header_prefix))
 
         for row in data_rows:
+            if len(row) > row_budget:
+                if current_rows:
+                    chunk_content = header_prefix + "\n".join(current_rows)
+                    dtos.append(
+                        ChunkDTO(
+                            chunk_index=len(dtos),
+                            content=chunk_content.strip(),
+                            character_count=len(chunk_content.strip()),
+                            token_count=estimate_token_count(chunk_content.strip()),
+                            metadata_json={
+                                **base_meta,
+                                "has_table_headers": True,
+                                "header_row": header_row,
+                            },
+                        )
+                    )
+                    current_rows = []
+                    current_len = len(header_prefix)
+                for start in range(0, len(row), row_budget):
+                    segment = row[start : start + row_budget]
+                    chunk_content = header_prefix + segment
+                    dtos.append(
+                        ChunkDTO(
+                            chunk_index=len(dtos),
+                            content=chunk_content.strip(),
+                            character_count=len(chunk_content.strip()),
+                            token_count=estimate_token_count(chunk_content.strip()),
+                            metadata_json={
+                                **base_meta,
+                                "has_table_headers": True,
+                                "header_row": header_row,
+                            },
+                        )
+                    )
+                continue
+
             if current_rows and (current_len + len(row) + 1 > max_characters):
                 chunk_content = header_prefix + "\n".join(current_rows)
                 dtos.append(

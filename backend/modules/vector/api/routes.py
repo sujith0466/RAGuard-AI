@@ -59,7 +59,13 @@ async def sync_document_vectors(
 ) -> SuccessResponse[VectorIndexMetadataDTO]:
     """Queue background Celery task to sync staged `ChunkEmbedding` arrays to Qdrant points (`ADR-M3-001`)."""
     try:
-        target_col = request_dto.collection_name or get_settings().qdrant.collection_name(tenant_id)
+        canonical_col = get_settings().qdrant.collection_name(tenant_id)
+        if request_dto.collection_name and request_dto.collection_name != canonical_col:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cross-tenant collection override is forbidden.",
+            )
+        target_col = canonical_col
         metadata = await repo.get_or_create_metadata(
             tenant_id=tenant_id,
             document_id=request_dto.document_id,
@@ -73,13 +79,15 @@ async def sync_document_vectors(
             str(request_dto.document_id),
             str(version_id),
             tenant_id,
-            request_dto.collection_name,
+            target_col,
         )
 
         return SuccessResponse(
             data=VectorIndexMetadataDTO.model_validate(metadata),
             metadata=_build_metadata(request),
         )
+    except HTTPException:
+        raise
     except VectorDomainException:
         await session.rollback()
         raise
@@ -201,6 +209,8 @@ async def delete_document_points(
             ),
             metadata=_build_metadata(request),
         )
+    except HTTPException:
+        raise
     except VectorDomainException:
         await session.rollback()
         raise

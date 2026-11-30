@@ -213,6 +213,8 @@ class RetrievalOrchestrator:
     ) -> tuple[list[CandidatePointDTO], float]:
         start_time = time.perf_counter()
         try:
+            if self.index_manager:
+                await self.index_manager.ensure_index(tenant_id)
             candidates = await self.sparse_provider.search_keywords(
                 tenant_id=tenant_id,
                 query=query,

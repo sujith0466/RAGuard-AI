@@ -101,11 +101,16 @@ class StreamingGroundedGenerationService:
             try:
                 from backend.ai.interfaces.llm_provider import LLMRequest
 
-                # Compose system instruction: prepend custom prompt if configured
-                combined_instruction = evidence_block
+                # Compose system instruction: include grounding rules + optional custom prompt + evidence
+                grounding_rules = (
+                    "You are a grounded enterprise knowledge assistant. Answer the question using ONLY the evidence provided below.\n"
+                    "For every factual claim in your answer, include an inline citation marker [N] where N is the evidence chunk number.\n"
+                    "Do NOT invent facts or include information not supported by the evidence."
+                )
+                combined_instruction = f"{grounding_rules}\n\n{evidence_block}"
                 custom_prompt = getattr(request.guardrail_config, "custom_system_prompt", None)
                 if custom_prompt and custom_prompt.strip():
-                    combined_instruction = f"{custom_prompt.strip()}\n\n---\n{evidence_block}"
+                    combined_instruction = f"{custom_prompt.strip()}\n\n{grounding_rules}\n\n---\n{evidence_block}"
 
                 llm_req = LLMRequest(
                     prompt=request.query,
@@ -275,6 +280,12 @@ class StreamingGroundedGenerationService:
             "reliability_score": calculated_reliability,
             "stage": "generation",
         }
+        prov_name = getattr(self.llm_provider, "last_provider_name", None) or getattr(self.llm_provider, "provider_name", None)
+        model_name = getattr(self.llm_provider, "last_model_name", None) or getattr(self.llm_provider, "model_name", None)
+        if prov_name:
+            final_metadata["provider"] = prov_name
+        if model_name:
+            final_metadata["model"] = model_name
 
         yield StreamingGenerationChunkDTO(
             chunk_index=chunk_idx,

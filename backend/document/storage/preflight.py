@@ -141,7 +141,26 @@ class StoragePreflightValidator:
                         error_message=f"Storage object does not belong to tenant '{expected_tenant_id}'.",
                     )
 
-        # 3. Detect Historical Path Anomalies (Windows host path vs Container path)
+        # 3. Cloud Storage Providers (S3 / MinIO)
+        provider_lower = (provider or "local").strip().lower()
+        if provider_lower in ("s3", "minio"):
+            if not bucket or not normalized_key:
+                return PreflightResult(
+                    is_valid=False,
+                    storage_provider=provider,
+                    bucket_or_container=bucket,
+                    object_key=object_key,
+                    error_code="STORAGE_OBJECT_NOT_FOUND",
+                    error_message=f"Cloud storage artifact '{object_key}' is missing bucket or object key.",
+                )
+            return PreflightResult(
+                is_valid=True,
+                storage_provider=provider,
+                bucket_or_container=bucket,
+                object_key=object_key,
+            )
+
+        # 4. Detect Historical Path Anomalies (Windows host path vs Container path)
         anomaly_type = None
         if r"D:\app\data\storage" in bucket or r"d:\app\data\storage" in bucket or (bucket.startswith("D:") and "app" in bucket):
             anomaly_type = "HISTORICAL_WINDOWS_PATH"

@@ -171,6 +171,14 @@ class LLMProviderManager(LLMProvider):
 
             try:
                 provider = ProviderRegistry.get_provider(provider_name)
+                self.last_provider_name = provider_name
+                or_models = getattr(getattr(provider, "_settings", None), "models", None)
+                self.last_model_name = (
+                    getattr(provider, "model_name", None)
+                    or getattr(provider, "_model", None)
+                    or getattr(provider, "_primary_model_name", None)
+                    or (or_models[0] if isinstance(or_models, list) and or_models else None)
+                )
             except Exception as exc:
                 if canary_token:
                     await self._cb_engine.release_canary_lock(
@@ -394,6 +402,14 @@ class LLMProviderManager(LLMProvider):
 
             try:
                 provider = ProviderRegistry.get_provider(provider_name)
+                self.last_provider_name = provider_name
+                or_models = getattr(getattr(provider, "_settings", None), "models", None)
+                self.last_model_name = (
+                    getattr(provider, "model_name", None)
+                    or getattr(provider, "_model", None)
+                    or getattr(provider, "_primary_model_name", None)
+                    or (or_models[0] if isinstance(or_models, list) and or_models else None)
+                )
             except Exception as exc:
                 if canary_token:
                     await self._cb_engine.release_canary_lock(

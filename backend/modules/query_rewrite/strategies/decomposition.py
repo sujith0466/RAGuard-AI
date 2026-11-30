@@ -39,7 +39,7 @@ class QueryDecompositionStrategy(BaseRewriteStrategy):
     def get_strategy_name(self) -> RewriteStrategy:
         return RewriteStrategy.DECOMPOSITION
 
-    def rewrite(self, request: RewriteRequestDTOv2) -> RewriteResultDTO:
+    async def rewrite(self, request: RewriteRequestDTOv2) -> RewriteResultDTO:
         query = request.original_query
         is_complex = self._detect_complexity(query)
 
@@ -53,7 +53,7 @@ class QueryDecompositionStrategy(BaseRewriteStrategy):
                 confidence_improvement_estimate=0.0,
             )
 
-        sub_queries = self._decompose(query)
+        sub_queries = await self._decompose(query, tenant_id=request.tenant_id)
         return RewriteResultDTO(
             original_query=query,
             rewritten_query=" | ".join(sub_queries),
@@ -73,10 +73,10 @@ class QueryDecompositionStrategy(BaseRewriteStrategy):
                 return True
         return False
 
-    def _decompose(self, query: str) -> list[str]:
+    async def _decompose(self, query: str, tenant_id: str | None = None) -> list[str]:
         if self.llm_provider:
             try:
-                result = self._llm_decompose(query)
+                result = await self._llm_decompose(query, tenant_id=tenant_id)
                 if result and len(result) >= 2:
                     return result
             except Exception as exc:
@@ -85,14 +85,26 @@ class QueryDecompositionStrategy(BaseRewriteStrategy):
                 )
         return self._heuristic_decompose(query)
 
-    def _llm_decompose(self, query: str) -> list[str]:
+    async def _llm_decompose(self, query: str, tenant_id: str | None = None) -> list[str]:
         import json
+        from backend.ai.interfaces.llm_provider import LLMRequest
 
         prompt = (
             f"Decompose this question into 2-3 independent simpler questions. "
             f"Return ONLY a JSON array of strings.\nQuestion: {query}"
         )
-        raw = self.llm_provider.generate(prompt, max_tokens=200)
+        req = LLMRequest(
+            prompt=prompt,
+            max_output_tokens=200,
+            temperature=0.1,
+            tenant_id=tenant_id,
+        )
+        res = await self.llm_provider.generate(req)
+        raw = (
+            getattr(res, "content", None)
+            or getattr(res, "text", None)
+            or (res if isinstance(res, str) else "")
+        )
         match = re.search(r"\[.*?\]", raw, re.DOTALL)
         if match:
             return json.loads(match.group())
@@ -126,7 +138,7 @@ class DecompositionRewriter:
                 sub_queries=[query],
                 is_complex=False,
             )
-        sub_queries = self.strategy._decompose(query)
+        sub_queries = self.strategy._heuristic_decompose(query)
         return DecomposedQueriesDTO(
             original_query=query,
             sub_queries=sub_queries,

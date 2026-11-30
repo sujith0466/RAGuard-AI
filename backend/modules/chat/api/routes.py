@@ -161,7 +161,7 @@ async def stream_chat(
     request: Request,
     orchestrator: ChatOrchestrator = Depends(get_chat_orchestrator),
     user: UserContext = Depends(require_workspace()),
-    _quota: None = Depends(enforce_workspace_quota()),
+    _quota: None = Depends(enforce_workspace_quota(use_isolated_session=True)),
     _rate_limit: None = Depends(RateLimit("chat_stream", limit=30, window=60, domain="chat", key_type="composite", degradation_policy="fail_open")),
 ):
     correlation_id = getattr(request.state, "correlation_id", str(uuid.uuid4()))

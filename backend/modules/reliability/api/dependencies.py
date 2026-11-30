@@ -18,8 +18,6 @@ from backend.modules.retrieval.api.dependencies import _bm25_provider, get_retri
 from backend.modules.retrieval.services.retrieval_service import RetrievalOrchestrator
 
 _circuit_breaker = CircuitBreakerEngine()
-_fallback_router = FallbackRouter(sparse_provider=_bm25_provider)
-_zero_recoverer = ZeroResultRecoverer(sparse_provider=_bm25_provider)
 
 
 def get_reliability_repository(
@@ -39,11 +37,21 @@ def get_reliability_gateway(
     repository: ReliabilityRepository = Depends(get_reliability_repository),
 ) -> ReliabilityGateway:
     """Inject the primary `ReliabilityGateway` wrapped around the hybrid retrieval orchestrator."""
+    orch_repo = getattr(orchestrator, "repository", None)
+    orch_idx_mgr = getattr(orchestrator, "index_manager", None)
     return ReliabilityGateway(
         orchestrator=orchestrator,
         circuit_breaker=_circuit_breaker,
-        fallback_router=_fallback_router,
-        zero_result_recoverer=_zero_recoverer,
+        fallback_router=FallbackRouter(
+            sparse_provider=_bm25_provider,
+            repository=orch_repo,
+            index_manager=orch_idx_mgr,
+        ),
+        zero_result_recoverer=ZeroResultRecoverer(
+            sparse_provider=_bm25_provider,
+            repository=orch_repo,
+            index_manager=orch_idx_mgr,
+        ),
         repository=repository,
         event_dispatcher=get_dispatcher(),
         target_module="qdrant_hybrid",

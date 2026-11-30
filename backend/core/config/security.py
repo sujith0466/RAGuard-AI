@@ -1,6 +1,6 @@
 """Security configuration settings."""
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -8,7 +8,7 @@ import os
 
 def get_default_cors() -> str:
     if os.getenv("ENVIRONMENT", "development").lower() == "production":
-        return ""
+        return os.getenv("FRONTEND_URL", "http://localhost:5173")
     return "http://localhost:5173,http://localhost:3000"
 
 class SecuritySettings(BaseSettings):
@@ -71,6 +71,12 @@ class SecuritySettings(BaseSettings):
         if not origins:
             raise ValueError("CORS_ORIGINS must contain at least one origin")
         return v
+
+    @model_validator(mode="after")
+    def validate_cors_credentials_policy(self) -> "SecuritySettings":
+        if self.cors_allow_credentials and "*" in self.cors_origins:
+            raise ValueError("CORS_ORIGINS cannot contain wildcard '*' when CORS_ALLOW_CREDENTIALS=True")
+        return self
 
     @property
     def cors_origins(self) -> list[str]:

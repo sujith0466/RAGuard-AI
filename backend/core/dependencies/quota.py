@@ -18,6 +18,7 @@ logger = structlog.get_logger(__name__)
 
 def enforce_workspace_quota(
     est_tokens: int | None = None,
+    use_isolated_session: bool = False,
 ) -> Callable[..., Coroutine[Any, Any, None]]:
     """FastAPI dependency to enforce monthly token quotas against PostgreSQL.
 
@@ -30,12 +31,37 @@ def enforce_workspace_quota(
             detail="Invalid token estimate: must be a positive integer.",
         )
 
+    if use_isolated_session:
+        async def _isolated_quota_guard(
+            request: Request,
+            workspace_id: uuid.UUID | None = None,
+            current_user: UserContext = Depends(get_current_user),
+        ) -> None:
+            from backend.database.engine import get_session_factory
+
+            async with get_session_factory()() as session:
+                await _run_quota_guard(request, workspace_id, current_user, session, est_tokens)
+
+        return _isolated_quota_guard
+
     async def _quota_guard(
         request: Request,
         workspace_id: uuid.UUID | None = None,
         current_user: UserContext = Depends(get_current_user),
         session: AsyncSession = Depends(get_db),
     ) -> None:
+        await _run_quota_guard(request, workspace_id, current_user, session, est_tokens)
+
+    return _quota_guard
+
+
+async def _run_quota_guard(
+    request: Request,
+    workspace_id: uuid.UUID | None,
+    current_user: UserContext,
+    session: AsyncSession,
+    est_tokens: int | None = None,
+) -> None:
         target_ws_id = workspace_id
         if target_ws_id is None:
             # Fallback resolution from user context
@@ -137,5 +163,3 @@ def enforce_workspace_quota(
                     detail="Workspace token quota exceeded",
                     headers={"Retry-After": "3600"},
                 )
-
-    return _quota_guard

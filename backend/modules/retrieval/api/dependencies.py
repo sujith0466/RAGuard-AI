@@ -63,6 +63,8 @@ def get_sparse_index_manager() -> "SparseIndexManager":
     return SparseIndexManager(sparse_provider=_bm25_provider)
 
 _reranker_provider_instance = None
+_embedding_provider_instance = None
+
 
 def get_retrieval_orchestrator(
     repository: RetrievalRepository = Depends(get_retrieval_repository),
@@ -70,18 +72,34 @@ def get_retrieval_orchestrator(
 ) -> RetrievalOrchestrator:
     """Inject a `RetrievalOrchestrator` configured with shared vector, sparse, reranker providers, and event dispatcher."""
     from backend.core.config import get_settings
-    from backend.modules.embedding.providers.local_provider import LocalEmbeddingProvider
+    from backend.modules.embedding.providers.factory import EmbeddingProviderFactory
 
-    global _reranker_provider_instance
+    global _reranker_provider_instance, _embedding_provider_instance
     settings = get_settings()
 
     if _reranker_provider_instance is None:
         _reranker_provider_instance = LocalCrossEncoderProvider(model_name=settings.retrieval.reranker_model)
 
-    embedding_provider = LocalEmbeddingProvider(model_name=settings.embeddings.local_model, offline=False)
+    if _embedding_provider_instance is None:
+        provider_name = (settings.embeddings.default_provider or "local").strip().lower()
+        model_name = (
+            settings.embeddings.local_model
+            if provider_name == "local"
+            else (settings.embeddings.openai_model if provider_name == "openai" else settings.embeddings.cohere_model)
+        )
+        api_key = (
+            settings.embeddings.openai_api_key
+            if provider_name == "openai"
+            else (settings.embeddings.cohere_api_key if provider_name == "cohere" else None)
+        )
+        _embedding_provider_instance = EmbeddingProviderFactory.get_provider(
+            provider_name=provider_name,
+            model_name=model_name,
+            api_key=api_key,
+        )
 
     return RetrievalOrchestrator(
-        embedding_provider=embedding_provider,
+        embedding_provider=_embedding_provider_instance,
         vector_provider=_qdrant_provider,
         sparse_provider=_bm25_provider,
         reranker_provider=_reranker_provider_instance,
@@ -89,3 +107,16 @@ def get_retrieval_orchestrator(
         event_dispatcher=get_dispatcher(),
         index_manager=index_manager
     )
+
+
+def get_streaming_retrieval_repository() -> RetrievalRepository:
+    """Inject a `RetrievalRepository` without holding a request-scoped DB session open across SSE."""
+    return RetrievalRepository(session=None)
+
+
+def get_streaming_retrieval_orchestrator(
+    repository: RetrievalRepository = Depends(get_streaming_retrieval_repository),
+    index_manager: "SparseIndexManager" = Depends(get_sparse_index_manager),
+) -> RetrievalOrchestrator:
+    """Inject a `RetrievalOrchestrator` for long-lived SSE streaming without holding a DB pool connection."""
+    return get_retrieval_orchestrator(repository=repository, index_manager=index_manager)

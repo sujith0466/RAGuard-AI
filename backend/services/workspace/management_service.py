@@ -641,10 +641,13 @@ class WorkspaceManagementService:
 
         # Step 5b: Qdrant vectors cleanup (idempotent best-effort)
         try:
+            from backend.core.config import get_settings
             from backend.vector_db.client import get_qdrant_client
+
+            canonical_collection = get_settings().qdrant.collection_name(str(workspace_id))
             qdrant = get_qdrant_client()
             if hasattr(qdrant, "delete_collection"):
-                await qdrant.delete_collection(qdrant_namespace)
+                await qdrant.delete_collection(canonical_collection)
         except Exception:
             from backend.observability.metrics.prometheus import record_workspace_cleanup_failure
             record_workspace_cleanup_failure(stage="qdrant")

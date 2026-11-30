@@ -72,8 +72,31 @@ class SSEConcurrencyLimiterMiddleware(BaseHTTPMiddleware):
                 )
             self._active_streams += 1
 
+        released = False
+
+        async def _release() -> None:
+            nonlocal released
+            if not released:
+                released = True
+                async with self._lock:
+                    self._active_streams = max(0, self._active_streams - 1)
+
         try:
-            return await call_next(request)
-        finally:
-            async with self._lock:
-                self._active_streams = max(0, self._active_streams - 1)
+            response = await call_next(request)
+            if hasattr(response, "body_iterator") and response.body_iterator is not None:
+                orig_iterator = response.body_iterator
+
+                async def _wrapped_iterator():
+                    try:
+                        async for chunk in orig_iterator:
+                            yield chunk
+                    finally:
+                        await _release()
+
+                response.body_iterator = _wrapped_iterator()
+                return response
+            await _release()
+            return response
+        except BaseException:
+            await _release()
+            raise

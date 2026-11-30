@@ -13,6 +13,13 @@ from backend.models.entities.workspace_member import MemberStatus, WorkspaceMemb
 from backend.modules.analytics.services.quota import HierarchicalQuotaCheckResult
 
 
+def _make_request(body: bytes = b"{}") -> MagicMock:
+    req = MagicMock()
+    req.body = AsyncMock(return_value=body)
+    req.headers = {}
+    return req
+
+
 @pytest.mark.asyncio
 async def test_quota_guard_under_limit_passes():
     ws_id = uuid.uuid4()
@@ -30,7 +37,7 @@ async def test_quota_guard_under_limit_passes():
         mock_gov_cls.return_value = gov_instance
 
         # Should not raise
-        await guard(workspace_id=ws_id, current_user=user, session=session)
+        await guard(request=_make_request(), workspace_id=ws_id, current_user=user, session=session)
         mock_auth.assert_called_once_with(ws_id, user, session)
         gov_instance.check_hierarchical_quota.assert_called_once()
 
@@ -56,7 +63,7 @@ async def test_quota_guard_blocked_by_workspace_cap_raises_429():
         mock_gov_cls.return_value = gov_instance
 
         with pytest.raises(HTTPException) as exc_info:
-            await guard(workspace_id=ws_id, current_user=user, session=session)
+            await guard(request=_make_request(), workspace_id=ws_id, current_user=user, session=session)
 
         assert exc_info.value.status_code == 429
         assert "Workspace monthly token budget exceeded" in exc_info.value.detail
@@ -84,7 +91,7 @@ async def test_quota_guard_blocked_by_user_cap_raises_429():
         mock_gov_cls.return_value = gov_instance
 
         with pytest.raises(HTTPException) as exc_info:
-            await guard(workspace_id=ws_id, current_user=user, session=session)
+            await guard(request=_make_request(), workspace_id=ws_id, current_user=user, session=session)
 
         assert exc_info.value.status_code == 429
         assert "User monthly token budget exceeded" in exc_info.value.detail

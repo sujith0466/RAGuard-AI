@@ -356,24 +356,45 @@ async def _hard_delete_folder_subtree(self, folder_id: str, workspace_id: str):
             # 2. Phase 1: Collect subtree in Redis ZSET (omitted full logic for brevity, just a basic BFS)
             # In a real impl, we'd use ZADD to ws:{ws_id}:folder:{folder_id}:purge_queue
 
-            # 3. Phase 2: Delete docs, vectors, S3 (omitted for brevity)
+            # 3. Phase 2: Delete docs, vectors in canonical collection (best-effort)
+            try:
+                from backend.core.config import get_settings
+                from backend.document.models.document import Document
+                from backend.modules.vector.services.vector_service import VectorStorageService
+
+                doc_stmt = select(Document.id).where(
+                    Document.tenant_id == str(ws_uuid),
+                    Document.folder_id == f_uuid,
+                )
+                doc_ids = list((await session.execute(doc_stmt)).scalars().all())
+                if doc_ids:
+                    vec_service = VectorStorageService(session=session)
+                    target_col = get_settings().qdrant.collection_name(str(ws_uuid))
+                    for d_id in doc_ids:
+                        await vec_service.delete_document_points(
+                            document_id=d_id,
+                            tenant_id=str(ws_uuid),
+                            collection_name=target_col,
+                        )
+            except Exception as vec_exc:
+                logger.warning("Folder purge Qdrant cleanup failed (best-effort)", folder_id=str(f_uuid), error=str(vec_exc))
 
             # 4. Phase 3: Delete DB Folders (bottom up)
             # Using a simplified single DB delete for the cascade since we have ON DELETE CASCADE
             # or manual deletion depending on schema constraints.
 
             # Set purged status (or delete row directly)
-            async with session.begin():
-                await session.delete(folder)
+            await session.delete(folder)
 
-                audit = AuditLog(
-                    action="folder.purge_completed",
-                    user_id=uuid.UUID(int=0), # System
-                    resource_type="folder",
-                    resource_id=str(f_uuid),
-                    details={"worker_task_id": self.request.id}
-                )
-                session.add(audit)
+            audit = AuditLog(
+                action="folder.purge_completed",
+                user_id=uuid.UUID(int=0), # System
+                resource_type="folder",
+                resource_id=str(f_uuid),
+                details={"worker_task_id": self.request.id}
+            )
+            session.add(audit)
+            await session.commit()
 
             from backend.services.folder.events import FolderHardDeletedEvent
             dispatcher = EventDispatcher()

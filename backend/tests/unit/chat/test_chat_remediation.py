@@ -397,13 +397,13 @@ class TestTTFTInstrumentation:
 
 
 # ==============================================================================
-# SSE-001: Active stream replay acceptance
+# SSE-001: Incomplete stream buffer rejection
 # ==============================================================================
 class TestSSEActiveStreamRecovery:
-    """SSE-001: Mid-stream recovery accepts active streams with is_final=False."""
+    """SSE-001: Incomplete stream replay buffers (is_final=False) fail closed with STREAM_EXPIRED."""
 
     @pytest.mark.asyncio
-    async def test_active_stream_replayed_without_expired_error(self):
+    async def test_incomplete_stream_rejected_with_expired_error(self):
         mock_redis = AsyncMock()
         chunk0 = {
             "chunk_index": 0,
@@ -453,9 +453,8 @@ class TestSSEActiveStreamRecovery:
                 emitted_events.append(sse_line)
 
         full_output = "".join(emitted_events)
-        assert "STREAM_EXPIRED" not in full_output
-        assert "id: cor-1:1" in full_output
-        assert "world" in full_output
+        assert "STREAM_EXPIRED" in full_output
+        assert "event: error" in full_output
 
 
 # ==============================================================================
@@ -802,7 +801,7 @@ class TestChat005MidStreamExceptionHandling:
                 correlation_id=correlation_id
             )
             # Simulate provider aborting mid-stream
-            raise LLMProviderException(message="LLM provider rate limit exceeded", provider_name="openrouter")
+            raise LLMProviderException(message="LLM provider rate limit exceeded")
 
         mock_wrapper.stream_request = failing_stream_req
 
@@ -864,16 +863,14 @@ class TestChat005MidStreamExceptionHandling:
             assert "event: error" in full_output
             assert "INTERNAL_ERROR" in full_output
 
-            # Crucial assertion: Assistant message was NOT persisted
-            # add_message was called only ONCE for initial user message, NEVER for assistant
+            # TSK-3C-04: Partial assistant output IS persisted and quota IS recorded on mid-stream error
             assistant_saves = [
                 call for call in mock_repo_inst.add_message.call_args_list
                 if call[1].get("dto") and call[1]["dto"].role == "assistant"
             ]
-            assert len(assistant_saves) == 0, "Assistant message must not be persisted on terminal error"
-
-            # Quota usage was NOT charged on terminal error
-            assert not mock_record_quota.called, "Quota usage must not be recorded on terminal error"
+            assert len(assistant_saves) == 1
+            assert "Partial text before crash..." in assistant_saves[0][1]["dto"].message
+            assert mock_record_quota.called
 
 
 # ==============================================================================

@@ -48,8 +48,10 @@ class RewriteOrchestrator:
         # In-memory audit trail of rewrites (query_id -> list[RewriteResultDTO])
         self._audit_log: list[RewriteResultDTO] = []
 
-    def rewrite(self, request: RewriteRequestDTOv2) -> RewriteResultDTO:
+    async def rewrite(self, request: RewriteRequestDTOv2) -> RewriteResultDTO:
         """Select optimal strategy and rewrite query."""
+        import inspect
+
         logger.info(
             "RewriteOrchestrator processing rewrite request",
             query=request.original_query,
@@ -58,6 +60,8 @@ class RewriteOrchestrator:
         strategy = self.strategy_selector.select(request)
 
         result = strategy.rewrite(request)
+        if inspect.isawaitable(result):
+            result = await result
         self._audit_log.append(result)
         logger.info(
             "Rewrite complete",

@@ -3,7 +3,13 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.core.auth.context import UserContext
+from backend.core.dependencies.auth import get_current_user
 from backend.core.dependencies.rbac import require_role
+from backend.core.dependencies.workspace import (
+    get_workspace_member_or_raise,
+    require_workspace_admin_or_owner,
+)
 from backend.database.engine import get_async_session
 from backend.document.repositories.failed_job_repository import FailedJobRepository
 from backend.document.repositories.job_audit_repository import JobAuditRepository
@@ -26,10 +32,12 @@ async def list_dlq_jobs(
     page: int = Query(1, ge=1),
     size: int = Query(50, ge=1, le=100),
     error_code: str | None = Query(None),
+    current_user: UserContext = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
     _=Depends(require_role(["admin", "owner", "member"])),
 ):
     """List jobs currently in the Dead Letter Queue for a specific workspace."""
+    await get_workspace_member_or_raise(workspace_id, current_user, session)
     repo = JobRepository()
     return await repo.list_dlq_jobs(str(workspace_id), page, size, session, error_code=error_code)
 
@@ -38,16 +46,18 @@ async def list_dlq_jobs(
 async def get_job_details(
     workspace_id: uuid.UUID,
     job_id: uuid.UUID,
+    current_user: UserContext = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
     _=Depends(require_role(["admin", "owner", "member"])),
 ):
     """Get detailed state of a processing job, including steps, audit logs, and DLQ diagnostics."""
+    await get_workspace_member_or_raise(workspace_id, current_user, session)
     job_repo = JobRepository()
     step_repo = JobStepRepository()
     audit_repo = JobAuditRepository()
     failed_job_repo = FailedJobRepository()
 
-    job = await job_repo.get_by_id(job_id, session)
+    job = await job_repo.get_by_id(job_id, session, tenant_id=str(workspace_id))
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
 
@@ -85,25 +95,27 @@ async def retry_job(
     workspace_id: uuid.UUID,
     job_id: uuid.UUID,
     request: RetryJobRequest,
+    current_user: UserContext = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
     _=Depends(require_role(["admin", "owner"])),
 ):
     """Retry a failed or DLQ job, optionally resuming from a specific step."""
+    await require_workspace_admin_or_owner(workspace_id, current_user, session)
     job_repo = JobRepository()
     failed_job_repo = FailedJobRepository()
     audit_repo = JobAuditRepository()
 
-    job = await job_repo.get_by_id(job_id, session)
+    job = await job_repo.get_by_id(job_id, session, tenant_id=str(workspace_id))
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
 
-    if job.status not in {"FAILED", "DLQ", "CANCELLED"}:
+    if job.status not in {"FAILED", "DLQ", "CANCELLED"} and getattr(job, "dispatch_state", None) != "FAILED_DISPATCH":
         raise HTTPException(
             status_code=400,
-            detail="Job must be in FAILED, DLQ, or CANCELLED state to retry",
+            detail="Job must be in FAILED, DLQ, CANCELLED, or FAILED_DISPATCH state to retry",
         )
 
-    await job_repo.reset_job_for_retry(
+    reset_job = await job_repo.reset_job_for_retry(
         job_id=job_id,
         session=session,
         resume_from_step=request.resume_from_step,
@@ -119,19 +131,24 @@ async def retry_job(
         session=session,
     )
 
-    # Dispatch back to Celery pipeline
-    try:
-        from backend.document.workers.ingestion import process_document_job
-        process_document_job.apply_async(
-            kwargs={
-                "job_id": str(job.id),
-                "document_id": str(job.document_id),
-                "tenant_id": str(workspace_id),
-            },
-            queue="ingestion",
+    await session.commit()
+
+    # Dispatch back to Celery pipeline with durable dispatch_state tracking
+    from backend.document.services.job_dispatcher import JobDispatcher
+
+    target_job = reset_job or job
+    disp_result = await JobDispatcher.dispatch_job(
+        target_job,
+        session=session,
+        queue="ingestion",
+        force=True,
+    )
+    await session.commit()
+    if not disp_result.success:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Job reset in database (marked FAILED_DISPATCH), but failed to dispatch to worker queue: {disp_result.error}",
         )
-    except Exception:
-        pass
 
     return {"message": "Job successfully queued for retry", "job_id": str(job_id)}
 
@@ -140,10 +157,12 @@ async def retry_job(
 async def bulk_retry_dlq_jobs(
     workspace_id: uuid.UUID,
     request: BulkRetryRequest,
+    current_user: UserContext = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
     _=Depends(require_role(["admin", "owner"])),
 ):
     """Bulk retry DLQ jobs matching ID list or error code filter."""
+    await require_workspace_admin_or_owner(workspace_id, current_user, session)
     job_repo = JobRepository()
     failed_job_repo = FailedJobRepository()
     audit_repo = JobAuditRepository()
@@ -161,11 +180,14 @@ async def bulk_retry_dlq_jobs(
         )
         target_jobs = [j.id for j in dlq_list]
 
-    requeued_count = 0
+    requeued_jobs: list[Any] = []
     for jid in target_jobs:
-        job = await job_repo.get_by_id(jid, session)
-        if job and job.status in {"FAILED", "DLQ", "CANCELLED"}:
-            await job_repo.reset_job_for_retry(
+        job = await job_repo.get_by_id(jid, session, tenant_id=str(workspace_id))
+        if job and (
+            job.status in {"FAILED", "DLQ", "CANCELLED"}
+            or getattr(job, "dispatch_state", None) == "FAILED_DISPATCH"
+        ):
+            reset_job = await job_repo.reset_job_for_retry(
                 job_id=jid, session=session, resume_from_step=request.resume_from_step
             )
             await failed_job_repo.update_remediation_status(
@@ -178,31 +200,45 @@ async def bulk_retry_dlq_jobs(
                 payload={"resume_from_step": request.resume_from_step},
                 session=session,
             )
-            try:
-                from backend.document.workers.ingestion import process_document_job
-                process_document_job.apply_async(
-                    kwargs={
-                        "job_id": str(job.id),
-                        "document_id": str(job.document_id),
-                        "tenant_id": str(workspace_id),
-                    },
-                    queue="ingestion",
-                )
-            except Exception:
-                pass
-            requeued_count += 1
+            requeued_jobs.append(reset_job or job)
 
-    return {"message": f"Successfully requeued {requeued_count} jobs", "count": requeued_count}
+    await session.commit()
+
+    from backend.document.services.job_dispatcher import JobDispatcher
+
+    dispatch_failed: list[str] = []
+    for r_job in requeued_jobs:
+        disp_result = await JobDispatcher.dispatch_job(
+            r_job,
+            session=session,
+            queue="ingestion",
+            force=True,
+        )
+        if not disp_result.success:
+            dispatch_failed.append(str(r_job.id))
+
+    if requeued_jobs:
+        await session.commit()
+
+    if dispatch_failed:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Reset {len(requeued_jobs)} job(s) (failed jobs marked FAILED_DISPATCH), but failed to dispatch {len(dispatch_failed)} job(s) to worker queue: {dispatch_failed}",
+        )
+
+    return {"message": f"Successfully requeued {len(requeued_jobs)} jobs", "count": len(requeued_jobs)}
 
 
 @router.post("/dlq/bulk-dismiss")
 async def bulk_dismiss_dlq_jobs(
     workspace_id: uuid.UUID,
     request: BulkDismissRequest,
+    current_user: UserContext = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
     _=Depends(require_role(["admin", "owner"])),
 ):
     """Bulk dismiss quarantined failed jobs."""
+    await require_workspace_admin_or_owner(workspace_id, current_user, session)
     failed_job_repo = FailedJobRepository()
     dismissed_count = await failed_job_repo.bulk_dismiss(
         job_ids=request.job_ids,

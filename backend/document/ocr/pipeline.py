@@ -21,7 +21,7 @@ class OCRPipeline:
         engines: list[OCREngine] | None = None,
         default_timeout_seconds: float | None = None,
     ) -> None:
-        self.engines = engines or [DoclingOCREngine(), TesseractOCREngine()]
+        self.engines = engines or [TesseractOCREngine()]
         self.default_timeout_seconds = default_timeout_seconds
 
     async def execute(

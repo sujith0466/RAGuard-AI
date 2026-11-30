@@ -40,8 +40,11 @@ COPY pyproject.toml .
 # Precompile application bytecode for production runtime
 RUN python3 -m compileall -q /app/backend
 
-# Create non-root user
-RUN addgroup --system raguard && adduser --system --ingroup raguard raguard
+# Create non-root user and writable local storage directory
+RUN addgroup --system raguard && adduser --system --ingroup raguard raguard && \
+    mkdir -p /app/data/storage && \
+    chown -R raguard:raguard /app/data && \
+    chmod 755 /app/data /app/data/storage
 USER raguard
 
 EXPOSE $PORT
@@ -50,4 +53,4 @@ EXPOSE $PORT
 HEALTHCHECK --interval=10s --timeout=5s --start-period=15s --retries=3 \
     CMD curl -f http://localhost:$PORT/health/startup || exit 1
 
-CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4"]
+CMD ["sh", "-c", "exec uvicorn backend.main:app --host 0.0.0.0 --port 8000 --workers ${UVICORN_WORKERS:-1}"]

@@ -4,8 +4,8 @@ Provides standardized interface for fallback optical character recognition (`OCR
 """
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
-from typing import BinaryIO
+from dataclasses import dataclass, field
+from typing import Any, BinaryIO
 
 
 @dataclass
@@ -17,6 +17,7 @@ class OCRResult:
     word_count: int
     confidence: float
     engine_used: str
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 class OCREngine(ABC):

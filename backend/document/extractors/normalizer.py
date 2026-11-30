@@ -5,6 +5,7 @@ and detects document primary language.
 """
 
 import re
+from typing import Any
 import unicodedata
 
 import structlog
@@ -48,6 +49,39 @@ def normalize_text(text: str) -> str:
     text = re.sub(r"\n{3,}", "\n\n", text)
 
     return text.strip()
+
+
+def align_page_spans_to_normalized_text(
+    raw_text: str,
+    clean_text: str,
+    raw_spans: list[dict[str, Any]] | None,
+) -> list[dict[str, int]]:
+    """Re-align raw extraction page_spans to normalized clean_text offsets monotonically."""
+    if not raw_text or not clean_text or not isinstance(raw_spans, list):
+        return []
+
+    aligned_spans: list[dict[str, int]] = []
+    norm_cursor = 0
+    for sp in raw_spans:
+        if not isinstance(sp, dict) or "page" not in sp:
+            continue
+        s_idx = max(0, int(sp.get("start_char", 0)))
+        e_idx = min(len(raw_text), int(sp.get("end_char", 0)))
+        if e_idx <= s_idx:
+            continue
+        norm_page = normalize_text(raw_text[s_idx:e_idx])
+        if not norm_page:
+            continue
+        pos = clean_text.find(norm_page, norm_cursor)
+        if pos != -1:
+            end_pos = pos + len(norm_page)
+            aligned_spans.append({
+                "page": int(sp["page"]),
+                "start_char": pos,
+                "end_char": end_pos,
+            })
+            norm_cursor = end_pos
+    return aligned_spans
 
 
 def detect_language(text: str) -> str:

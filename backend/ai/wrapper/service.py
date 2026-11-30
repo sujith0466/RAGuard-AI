@@ -80,11 +80,21 @@ class AIWrapperService:
                 )
                 from backend.modules.retrieval.api.dependencies import _bm25_provider
 
+                orch_repo = getattr(retrieval_orchestrator, "repository", None)
+                orch_idx_mgr = getattr(retrieval_orchestrator, "index_manager", None)
                 self.reliability_gateway = ReliabilityGateway(
                     orchestrator=retrieval_orchestrator,
                     circuit_breaker=CircuitBreakerEngine(),
-                    fallback_router=FallbackRouter(sparse_provider=_bm25_provider),
-                    zero_result_recoverer=ZeroResultRecoverer(sparse_provider=_bm25_provider),
+                    fallback_router=FallbackRouter(
+                        sparse_provider=_bm25_provider,
+                        repository=orch_repo,
+                        index_manager=orch_idx_mgr,
+                    ),
+                    zero_result_recoverer=ZeroResultRecoverer(
+                        sparse_provider=_bm25_provider,
+                        repository=orch_repo,
+                        index_manager=orch_idx_mgr,
+                    ),
                     event_dispatcher=event_dispatcher,
                     target_module="qdrant_hybrid",
                 )
@@ -206,7 +216,11 @@ class AIWrapperService:
                         )
                         orchestrator = RewriteOrchestrator(llm_provider=self.llm_manager)
 
+                    import inspect
+
                     rewrite_res = orchestrator.rewrite(rewrite_req)
+                    if inspect.isawaitable(rewrite_res):
+                        rewrite_res = await rewrite_res
                     if rewrite_res and rewrite_res.rewritten_query:
                         retrieval_query = rewrite_res.rewritten_query
                 except Exception as rewrite_exc:

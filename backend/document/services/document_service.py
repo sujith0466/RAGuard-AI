@@ -73,7 +73,12 @@ class DocumentService:
         event_repo: DocumentEventRepository | None = None,
         validator_pipeline: ValidationPipeline | None = None,
     ) -> None:
-        self.storage = storage_provider or LocalStorageProvider()
+        if storage_provider is not None:
+            self.storage = storage_provider
+        else:
+            from backend.document.storage.factory import StorageProviderFactory
+
+            self.storage = StorageProviderFactory.get_provider()
         self.doc_repo = doc_repo or DocumentRepository()
         self.job_repo = job_repo or JobRepository()
         self.storage_repo = storage_repo or StorageObjectRepository()
@@ -229,8 +234,8 @@ class DocumentService:
         )
 
         storage_obj = StorageObject(
-            provider="local",
-            bucket_or_container="raguard-storage",
+            provider=self.storage.provider_name,
+            bucket_or_container=self.storage.bucket_name,
             object_key=storage_key,
             file_size_bytes=0,
             mime_type="text/html",
@@ -419,8 +424,8 @@ class DocumentService:
         )
 
         storage_obj = StorageObject(
-            provider="local",
-            bucket_or_container="raguard-storage",
+            provider=self.storage.provider_name,
+            bucket_or_container=self.storage.bucket_name,
             object_key=storage_key,
             file_size_bytes=0,
             mime_type="text/html",

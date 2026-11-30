@@ -5,6 +5,7 @@ and strips English stopwords when initial queries surface 0 candidates.
 """
 
 import time
+from typing import Any
 
 import structlog
 
@@ -25,8 +26,15 @@ logger = structlog.get_logger(__name__)
 class ZeroResultRecoverer:
     """Recover from 0-result returns via fast keyword broadening without LLM overhead."""
 
-    def __init__(self, sparse_provider: BM25SparseSearchProvider) -> None:
+    def __init__(
+        self,
+        sparse_provider: BM25SparseSearchProvider,
+        repository: Any | None = None,
+        index_manager: Any | None = None,
+    ) -> None:
         self.sparse_provider = sparse_provider
+        self.repository = repository
+        self.index_manager = index_manager
 
     async def recover_empty_results(
         self,
@@ -59,6 +67,8 @@ class ZeroResultRecoverer:
         )
 
         try:
+            if self.index_manager is not None:
+                await self.index_manager.ensure_index(tenant_id)
             raw_candidates = await self.sparse_provider.search_keywords(
                 tenant_id=tenant_id,
                 query=broadened_query,
@@ -85,6 +95,21 @@ class ZeroResultRecoverer:
                 query=query,
                 detail={"reason": f"Execution failure: {exc}"},
             ) from exc
+
+        if raw_candidates and self.repository is not None:
+            try:
+                tuples = {
+                    (c.chunk_id, c.document_id, c.document_version_id)
+                    for c in raw_candidates
+                }
+                valid_set = await self.repository.validate_active_candidates(tuples, tenant_id)
+                raw_candidates = [
+                    c for c in raw_candidates
+                    if (c.chunk_id, c.document_id, c.document_version_id) in valid_set
+                ]
+            except Exception as val_exc:
+                logger.error("Zero-result active-document validation failed; failing closed", error=str(val_exc))
+                raw_candidates = []
 
         if not raw_candidates:
             logger.info(

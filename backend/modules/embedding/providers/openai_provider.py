@@ -45,6 +45,10 @@ class OpenAIEmbeddingProvider(BaseEmbeddingProvider):
         self._http_client = http_client
 
     @property
+    def provider_name(self) -> str:
+        return "openai"
+
+    @property
     def dimension(self) -> int:
         return MODEL_DIMENSIONS.get(self._model, 1536)
 

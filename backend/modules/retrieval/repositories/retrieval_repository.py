@@ -27,8 +27,8 @@ logger = get_logger(__name__)
 class RetrievalRepository(BaseRepository[RetrievalQueryLog]):
     """Repository managing retrieval audit logs and tenant search KPIs (`ADR-005`)."""
 
-    def __init__(self, session: AsyncSession) -> None:
-        super().__init__(session=session, model_class=RetrievalQueryLog)
+    def __init__(self, session: AsyncSession | None = None) -> None:
+        super().__init__(session=session, model_class=RetrievalQueryLog)  # type: ignore[arg-type]
 
     async def log_query_execution(self, log_dto: RetrievalQueryLogDTO) -> UUID:
         """Insert a new query audit log record into PostgreSQL (`retrieval_queries`)."""
@@ -44,9 +44,17 @@ class RetrievalRepository(BaseRepository[RetrievalQueryLog]):
             total_duration_ms=log_dto.total_duration_ms,
             stage_breakdown_json=log_dto.stage_breakdown_json,
         )
-        self.session.add(log_entry)
-        await self.session.commit()
-        await self.session.refresh(log_entry)
+        if self.session is not None:
+            self.session.add(log_entry)
+            await self.session.commit()
+            await self.session.refresh(log_entry)
+        else:
+            from backend.database.engine import get_session_factory
+
+            async with get_session_factory()() as sess:
+                sess.add(log_entry)
+                await sess.commit()
+                await sess.refresh(log_entry)
         logger.debug(
             "Logged retrieval query execution",
             log_id=log_entry.id,
@@ -73,7 +81,13 @@ class RetrievalRepository(BaseRepository[RetrievalQueryLog]):
                 Document.status == DocumentStatus.READY.value,
             )
         )
-        result = await self.session.execute(stmt)
+        if self.session is not None:
+            result = await self.session.execute(stmt)
+        else:
+            from backend.database.engine import get_session_factory
+
+            async with get_session_factory()() as sess:
+                result = await sess.execute(stmt)
         return set(result.scalars().all())
 
     async def validate_active_candidates(
@@ -115,7 +129,13 @@ class RetrievalRepository(BaseRepository[RetrievalQueryLog]):
                 Document.latest_version_id == DocumentVersion.id,
             )
         )
-        result = await self.session.execute(stmt)
+        if self.session is not None:
+            result = await self.session.execute(stmt)
+        else:
+            from backend.database.engine import get_session_factory
+
+            async with get_session_factory()() as sess:
+                result = await sess.execute(stmt)
         valid_tuples = {(row[0], row[1], row[2]) for row in result.all()}
         return valid_tuples
 

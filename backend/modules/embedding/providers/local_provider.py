@@ -36,6 +36,11 @@ class LocalEmbeddingProvider(BaseEmbeddingProvider):
     ) -> None:
         settings = get_settings()
         self._model = model_name or settings.embeddings.local_model
+        if self._model not in LOCAL_MODEL_DIMENSIONS:
+            raise ValueError(
+                f"Unsupported local embedding model '{self._model}'. "
+                f"Supported models: {sorted(LOCAL_MODEL_DIMENSIONS)}"
+            )
         self._offline = offline if offline is not None else settings.app.is_testing
         self._st_model: Any | None = None
         self._st_attempted = False
@@ -43,8 +48,17 @@ class LocalEmbeddingProvider(BaseEmbeddingProvider):
         self._lock = threading.Lock()
 
     @property
+    def provider_name(self) -> str:
+        return "local"
+
+    @property
     def dimension(self) -> int:
-        return LOCAL_MODEL_DIMENSIONS.get(self._model, 1024)
+        if self._model not in LOCAL_MODEL_DIMENSIONS:
+            raise ValueError(
+                f"Unsupported local embedding model '{self._model}'. "
+                f"Supported models: {sorted(LOCAL_MODEL_DIMENSIONS)}"
+            )
+        return LOCAL_MODEL_DIMENSIONS[self._model]
 
     @property
     def model_name(self) -> str:

@@ -47,8 +47,23 @@ class MarkdownChunkSplitter(BaseChunkSplitter):
         current_path: list[str] = []
         current_lines: list[str] = []
 
+        in_code_block = False
+        fence_marker = ""
+
         for line in lines:
-            header_match = self.HEADER_PATTERN.match(line)
+            stripped_line = line.lstrip()
+            if stripped_line.startswith("```") or stripped_line.startswith("~~~"):
+                marker = stripped_line[:3]
+                if not in_code_block:
+                    in_code_block = True
+                    fence_marker = marker
+                elif marker == fence_marker:
+                    in_code_block = False
+                    fence_marker = ""
+                current_lines.append(line)
+                continue
+
+            header_match = None if in_code_block else self.HEADER_PATTERN.match(line)
             if header_match:
                 # Flush previous lines as a section block
                 if current_lines:

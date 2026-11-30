@@ -36,33 +36,54 @@ class HyDEStrategy(BaseRewriteStrategy):
     def get_strategy_name(self) -> RewriteStrategy:
         return RewriteStrategy.HYDE
 
-    def rewrite(self, request: RewriteRequestDTOv2) -> RewriteResultDTO:
-        hypothetical_doc = self._generate_hypothetical_doc(request.original_query)
-        embedding_query = f"{request.original_query}\n\n{hypothetical_doc}"
+    async def rewrite(self, request: RewriteRequestDTOv2) -> RewriteResultDTO:
+        hypothetical_doc = await self._generate_hypothetical_doc(
+            request.original_query, tenant_id=request.tenant_id
+        )
+        embedding_query = (
+            f"{request.original_query}\n\n{hypothetical_doc}"
+            if hypothetical_doc
+            else request.original_query
+        )
 
         return RewriteResultDTO(
             original_query=request.original_query,
             rewritten_query=embedding_query,
             strategy=RewriteStrategy.HYDE,
             rationale="HyDE: hypothetical document improves dense retrieval coverage.",
-            hypothetical_document=hypothetical_doc,
-            confidence_improvement_estimate=0.15,
+            hypothetical_document=hypothetical_doc or None,
+            confidence_improvement_estimate=0.15 if hypothetical_doc else 0.0,
         )
 
-    def _generate_hypothetical_doc(self, query: str) -> str:
-        """Generate via LLM or fall back to template synthesis."""
+    async def _generate_hypothetical_doc(
+        self, query: str, tenant_id: str | None = None
+    ) -> str:
+        """Generate via async LLMProviderManager or return empty string on fallback."""
         if self.llm_provider:
             try:
+                from backend.ai.interfaces.llm_provider import LLMRequest
+
                 prompt = _HYDE_PROMPT_TEMPLATE.format(query=query)
-                result = self.llm_provider.generate(prompt, max_tokens=150)
-                if result and len(result.strip()) > 10:
-                    return result.strip()
+                req = LLMRequest(
+                    prompt=prompt,
+                    max_output_tokens=150,
+                    temperature=0.2,
+                    tenant_id=tenant_id,
+                )
+                result = await self.llm_provider.generate(req)
+                text = (
+                    getattr(result, "content", None)
+                    or getattr(result, "text", None)
+                    or (result if isinstance(result, str) else "")
+                )
+                if text and len(text.strip()) > 10:
+                    return text.strip()
             except Exception as exc:
                 logger.warning(
-                    "HyDE LLM generation failed, using template fallback",
+                    "HyDE LLM generation failed, skipping hypothetical expansion",
                     error=str(exc),
                 )
-        return self._template_synthesis_fallback(query)
+        return ""
 
     def _template_synthesis_fallback(self, query: str) -> str:
         """Heuristic fallback when LLM is unavailable."""
@@ -92,7 +113,7 @@ class HyDERewriter(HyDEStrategy):
     def rewrite(self, query: str) -> object:  # type: ignore[override]
         from backend.modules.query_rewrite.schemas.rewrite_dto import HyDEResponseDTO
 
-        doc = self._generate_hypothetical_doc(query)
+        doc = self._template_synthesis_fallback(query)
         return HyDEResponseDTO(
             original_query=query,
             hypothetical_document=doc,

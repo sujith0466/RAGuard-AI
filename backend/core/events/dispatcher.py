@@ -19,6 +19,7 @@ Usage:
 import asyncio
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 import structlog
 
@@ -177,20 +178,29 @@ class EventDispatcher:
                             exc_info=result,
                         )
             else:
+                if not hasattr(self, "_background_tasks"):
+                    self._background_tasks: set[asyncio.Task[Any]] = set()
+
                 async def _safe_publish():
                     try:
                         await _publish()
+                    except asyncio.CancelledError:
+                        raise
                     except Exception as e:
                         logger.error("Failed to publish to Redis Pub/Sub", error=str(e), exc_info=e)
 
                 async def _safe_persist():
                     try:
                         await _persist_notification_record()
+                    except asyncio.CancelledError:
+                        raise
                     except Exception as ex:
                         logger.warning("Failed to persist domain event as in-app notification", error=str(ex), exc_info=ex)
 
-                asyncio.create_task(_safe_publish())
-                asyncio.create_task(_safe_persist())
+                for coro in (_safe_publish(), _safe_persist()):
+                    task = asyncio.create_task(coro)
+                    self._background_tasks.add(task)
+                    task.add_done_callback(self._background_tasks.discard)
 
         if not handlers:
             logger.debug(
@@ -252,6 +262,19 @@ class EventDispatcher:
     def handler_count(self, event_type: EventType) -> int:
         """Return the number of registered handlers for an event type."""
         return len(self._handlers.get(event_type, []))
+
+    async def shutdown(self, timeout: float = 5.0) -> None:
+        """Drain tracked background delivery tasks with a bounded timeout."""
+        tasks = list(getattr(self, "_background_tasks", ()))
+        if not tasks:
+            return
+        done, pending = await asyncio.wait(tasks, timeout=max(0.0, timeout))
+        if pending:
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+        if hasattr(self, "_background_tasks"):
+            self._background_tasks.clear()
 
 
 # ── Application-level singleton ────────────────────────────────────────────────

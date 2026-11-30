@@ -9,6 +9,7 @@ import remarkGfm from 'remark-gfm'
 import { useChatStore, ChatMessage } from '@/stores/chatStore'
 import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { authService } from '@/services/auth/authService'
 import { useToast } from '@/hooks/useToast'
 import { useVoiceInput } from '@/hooks/useVoiceInput'
 import { cn } from '@/utils/cn'
@@ -552,7 +553,7 @@ export function AIChatPage() {
     }
   }, [hasMoreMessages, sessionId, isStreaming, loadMoreMessages])
 
-  const executeStream = async (targetSessionId: string, currentQuery: string) => {
+  const executeStream = async (targetSessionId: string, currentQuery: string): Promise<boolean> => {
     const activeUserId = useAuthStore.getState().user?.id
     const activeWorkspaceId = useWorkspaceStore.getState().currentWorkspace?.id || useAuthStore.getState().user?.tenant_id
     const activeDraftKey = getDraftStorageKey({
@@ -593,18 +594,59 @@ export function AIChatPage() {
     abortControllerRef.current = new AbortController()
 
     try {
-      const token = useAuthStore.getState().token
-
       const baseUrl = import.meta.env.VITE_API_BASE_URL || ''
-      const response = await fetch(`${baseUrl}/api/v1/chat/sessions/${targetSessionId}/stream`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
-        },
-        body: JSON.stringify({ query: currentQuery }),
-        signal: abortControllerRef.current.signal
-      })
+      const doFetch = (authToken: string | null) =>
+        fetch(`${baseUrl}/api/v1/chat/sessions/${targetSessionId}/stream`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(authToken ? { 'Authorization': `Bearer ${authToken}` } : {})
+          },
+          body: JSON.stringify({ query: currentQuery }),
+          signal: abortControllerRef.current!.signal
+        })
+
+      let token = useAuthStore.getState().token
+      let response = await doFetch(token)
+
+      if (response.status === 401) {
+        try {
+          const refreshedToken = await authService.refresh()
+          if (refreshedToken) {
+            token = refreshedToken
+            useAuthStore.setState({ token: refreshedToken })
+            response = await doFetch(refreshedToken)
+          }
+        } catch {
+          // Refresh failed; fall through to !response.ok handler
+        }
+      }
+
+      if (!response.ok) {
+        let serverDetail = ''
+        try {
+          const errBody = await response.json()
+          const rawDetail = errBody?.detail ?? errBody?.message ?? errBody?.error?.message
+          if (Array.isArray(rawDetail)) {
+            serverDetail = rawDetail.map((d: any) => d?.msg || JSON.stringify(d)).join('; ')
+          } else if (typeof rawDetail === 'string') {
+            serverDetail = rawDetail
+          }
+        } catch {
+          // Non-JSON error body
+        }
+        const statusMessages: Record<number, string> = {
+          401: 'Your session has expired. Please sign in again.',
+          403: 'You do not have permission to chat in this workspace.',
+          423: 'Workspace is still provisioning. Please wait a moment.',
+          429: 'Rate limit or token quota exceeded. Please try again shortly.',
+          503: 'Service temporarily unavailable. Please try again shortly.',
+        }
+        const msg = serverDetail || statusMessages[response.status] || `Request failed (HTTP ${response.status})`
+        const httpErr = new Error(msg) as Error & { status?: number }
+        httpErr.status = response.status
+        throw httpErr
+      }
 
       if (!response.body) throw new Error('No readable stream')
 
@@ -800,6 +842,7 @@ export function AIChatPage() {
       // Refresh sidebar list and sync canonical session messages from backend
       useChatStore.getState().fetchSessions()
       fetchSession(targetSessionId).catch(console.error)
+      return true
     } catch (error: any) {
       if (!hasConfirmedPersisted) {
         setUnknownPersistenceDraft(currentQuery)
@@ -808,12 +851,16 @@ export function AIChatPage() {
         console.log('Stream aborted by user')
       } else {
         console.error('Streaming error', error)
+        const errorText = error?.message || 'Failed to generate response. Please try again.'
         setMessages(prev => {
           const newMsgs = [...prev]
-          newMsgs[newMsgs.length - 1] = { ...newMsgs[newMsgs.length - 1], message: 'Failed to generate response. Please try again.' }
+          if (newMsgs.length > 0) {
+            newMsgs[newMsgs.length - 1] = { ...newMsgs[newMsgs.length - 1], message: errorText }
+          }
           return newMsgs
         })
       }
+      return false
     } finally {
       // CHAT-001: Reset optimistic flag so subsequent fetchSession syncs canonical server message IDs
       hasOptimisticContent.current = false
@@ -924,7 +971,9 @@ export function AIChatPage() {
 
   const confirmRewind = useCallback(async () => {
     if (!pendingRewind || !sessionId || isStreaming) return
-    const { messageId, newText } = pendingRewind
+    const savedRewind = pendingRewind
+    const { messageId, newText } = savedRewind
+    const previousMessages = messages
     setPendingRewind(null)
     try {
       hasOptimisticContent.current = true
@@ -934,9 +983,20 @@ export function AIChatPage() {
         return idx !== -1 ? prev.slice(0, idx) : prev
       })
       setEditingMessageId(null)
-      await executeStream(sessionId, newText)
+      const streamOk = await executeStream(sessionId, newText)
+      if (!streamOk) {
+        setMessages(previousMessages)
+        setInput(newText)
+        toast({
+          title: 'Edit Failed',
+          message: 'Replacement response failed. Original conversation restored in view.',
+          type: 'error',
+        })
+      }
     } catch (err: any) {
       console.error('Failed to edit and rewind message', err)
+      setMessages(previousMessages)
+      setInput(newText)
       toast({
         title: 'Edit Failed',
         message: err.message || 'Failed to update message',
@@ -945,7 +1005,7 @@ export function AIChatPage() {
     } finally {
       hasOptimisticContent.current = false
     }
-  }, [pendingRewind, sessionId, isStreaming, rewindSession, toast])
+  }, [pendingRewind, sessionId, isStreaming, messages, rewindSession, toast])
 
   const handleFeedbackMessage = useCallback(async (messageId: string, rating: 'like' | 'dislike' | null) => {
     if (!sessionId) return

@@ -221,13 +221,69 @@ class QdrantVectorDBProvider(BaseVectorDBProvider):
 
         log = logger.bind(collection_name=collection_name, filter=filter_conditions)
         try:
-            must_conditions = [
-                qdrant_models.FieldCondition(
-                    key=key,
-                    match=qdrant_models.MatchValue(value=value),
-                )
-                for key, value in filter_conditions.items()
-            ]
+            must_conditions: list[qdrant_models.FieldCondition] = []
+            for key, value in filter_conditions.items():
+                if value is None:
+                    continue
+                if key == "document_ids" and isinstance(value, list):
+                    if value:
+                        must_conditions.append(
+                            qdrant_models.FieldCondition(
+                                key="document_id",
+                                match=qdrant_models.MatchAny(any=[str(v) for v in value]),
+                            )
+                        )
+                elif key == "source_types" and isinstance(value, list):
+                    if value:
+                        must_conditions.append(
+                            qdrant_models.FieldCondition(
+                                key="source_type",
+                                match=qdrant_models.MatchAny(any=[str(v) for v in value]),
+                            )
+                        )
+                elif key == "metadata_eq" and isinstance(value, dict):
+                    for mk, mv in value.items():
+                        must_conditions.append(
+                            qdrant_models.FieldCondition(
+                                key=str(mk),
+                                match=qdrant_models.MatchValue(value=mv),
+                            )
+                        )
+                elif key == "metadata_contains" and isinstance(value, dict):
+                    for mk, mv in value.items():
+                        must_conditions.append(
+                            qdrant_models.FieldCondition(
+                                key=str(mk),
+                                match=qdrant_models.MatchText(text=str(mv)),
+                            )
+                        )
+                elif key == "date_range" and isinstance(value, dict):
+                    start_dt = value.get("start")
+                    end_dt = value.get("end")
+                    if start_dt is not None or end_dt is not None:
+                        must_conditions.append(
+                            qdrant_models.FieldCondition(
+                                key="created_at",
+                                range=qdrant_models.DatetimeRange(gte=start_dt, lte=end_dt),
+                            )
+                        )
+                elif isinstance(value, list):
+                    if value:
+                        must_conditions.append(
+                            qdrant_models.FieldCondition(
+                                key=key,
+                                match=qdrant_models.MatchAny(any=[str(v) for v in value]),
+                            )
+                        )
+                else:
+                    must_conditions.append(
+                        qdrant_models.FieldCondition(
+                            key=key,
+                            match=qdrant_models.MatchValue(value=value),
+                        )
+                    )
+            if not must_conditions:
+                return 0
             filter_selector = qdrant_models.FilterSelector(
                 filter=qdrant_models.Filter(must=must_conditions)
             )
@@ -303,13 +359,67 @@ class QdrantVectorDBProvider(BaseVectorDBProvider):
             collection_name=collection_name, filter=filter_conditions, limit=limit, offset=offset
         )
         try:
-            must_conditions = [
-                qdrant_models.FieldCondition(
-                    key=key,
-                    match=qdrant_models.MatchValue(value=value),
-                )
-                for key, value in filter_conditions.items()
-            ]
+            must_conditions: list[qdrant_models.FieldCondition] = []
+            for key, value in filter_conditions.items():
+                if value is None:
+                    continue
+                if key == "document_ids" and isinstance(value, list):
+                    if value:
+                        must_conditions.append(
+                            qdrant_models.FieldCondition(
+                                key="document_id",
+                                match=qdrant_models.MatchAny(any=[str(v) for v in value]),
+                            )
+                        )
+                elif key == "source_types" and isinstance(value, list):
+                    if value:
+                        must_conditions.append(
+                            qdrant_models.FieldCondition(
+                                key="source_type",
+                                match=qdrant_models.MatchAny(any=[str(v) for v in value]),
+                            )
+                        )
+                elif key == "metadata_eq" and isinstance(value, dict):
+                    for mk, mv in value.items():
+                        must_conditions.append(
+                            qdrant_models.FieldCondition(
+                                key=str(mk),
+                                match=qdrant_models.MatchValue(value=mv),
+                            )
+                        )
+                elif key == "metadata_contains" and isinstance(value, dict):
+                    for mk, mv in value.items():
+                        must_conditions.append(
+                            qdrant_models.FieldCondition(
+                                key=str(mk),
+                                match=qdrant_models.MatchText(text=str(mv)),
+                            )
+                        )
+                elif key == "date_range" and isinstance(value, dict):
+                    start_dt = value.get("start")
+                    end_dt = value.get("end")
+                    if start_dt is not None or end_dt is not None:
+                        must_conditions.append(
+                            qdrant_models.FieldCondition(
+                                key="created_at",
+                                range=qdrant_models.DatetimeRange(gte=start_dt, lte=end_dt),
+                            )
+                        )
+                elif isinstance(value, list):
+                    if value:
+                        must_conditions.append(
+                            qdrant_models.FieldCondition(
+                                key=key,
+                                match=qdrant_models.MatchAny(any=[str(v) for v in value]),
+                            )
+                        )
+                else:
+                    must_conditions.append(
+                        qdrant_models.FieldCondition(
+                            key=key,
+                            match=qdrant_models.MatchValue(value=value),
+                        )
+                    )
             filter_selector = (
                 qdrant_models.Filter(must=must_conditions) if must_conditions else None
             )

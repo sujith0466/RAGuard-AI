@@ -76,7 +76,9 @@ async def _do_process_job(task_instance: Any, job_id: str, session_factory: Any)
     doc_repo = DocumentRepository()
     job_repo = JobRepository()
     event_repo = DocumentEventRepository()
-    storage = LocalStorageProvider()
+    from backend.document.storage.factory import StorageProviderFactory
+
+    storage = StorageProviderFactory.get_provider()
     registry = create_default_registry()
     ocr_pipeline = OCRPipeline()
 
@@ -385,6 +387,9 @@ async def _do_process_job(task_instance: Any, job_id: str, session_factory: Any)
                     )
                     raise
 
+                if getattr(ocr_res, "metadata", None):
+                    extracted.metadata.update(ocr_res.metadata)
+
                 ocr_payload = create_domain_event(
                     event_type=EVENT_OCR_COMPLETED,
                     tenant_id=tenant_id,
@@ -412,6 +417,14 @@ async def _do_process_job(task_instance: Any, job_id: str, session_factory: Any)
             await session.commit()
 
             clean_text = normalize_text(extracted.text)
+            raw_spans = extracted.metadata.get("page_spans")
+            if isinstance(raw_spans, list) and raw_spans:
+                from backend.document.extractors.normalizer import align_page_spans_to_normalized_text
+                extracted.metadata["page_spans"] = align_page_spans_to_normalized_text(
+                    extracted.text,
+                    clean_text,
+                    raw_spans,
+                )
             norm_key = get_versioned_path(
                 tenant_id=tenant_id,
                 document_id=doc.id,

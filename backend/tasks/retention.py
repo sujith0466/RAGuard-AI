@@ -51,7 +51,9 @@ async def _run_document_retention_sweep() -> dict:
     }
 
     session_factory = get_session_factory()
-    storage = LocalStorageProvider()
+    from backend.document.storage.factory import StorageProviderFactory
+
+    storage = StorageProviderFactory.get_provider()
 
     async with session_factory() as session:
         # 1. Fetch active workspaces

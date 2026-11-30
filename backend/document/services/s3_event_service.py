@@ -11,6 +11,9 @@ import uuid
 
 import redis.asyncio as redis
 from sqlalchemy.ext.asyncio import AsyncSession
+import structlog
+
+logger = structlog.get_logger(__name__)
 
 from backend.document.events.domain_events import EVENT_DOCUMENT_UPLOADED, create_domain_event
 from backend.document.models.document import Document, DocumentVersion
@@ -186,20 +189,25 @@ class S3EventService:
             job_id=job.id,
         )
 
-        # 6. Dispatch background task via Celery
-        try:
-            from backend.document.workers.ingestion import process_document_job
-            process_document_job.apply_async(
-                kwargs={
-                    "job_id": str(job.id),
-                    "document_id": str(document_id),
-                    "tenant_id": tenant_id,
-                },
-                queue="ingestion",
+        # 6. Dispatch background task via Celery with durable dispatch_state tracking
+        from backend.document.services.job_dispatcher import JobDispatcher
+
+        disp_result = await JobDispatcher.dispatch_job(
+            job,
+            session=session,
+            queue="ingestion",
+            force=True,
+        )
+        if not disp_result.success:
+            try:
+                await self.redis.delete(dedup_key)
+            except Exception as del_exc:
+                logger.warning("Failed to clear S3 dedup key after dispatch failure", dedup_key=dedup_key, error=str(del_exc))
+            raise DocumentDomainException(
+                code=DocumentErrorCode.SYS_002,
+                message="Failed to dispatch document job to worker queue",
+                detail={"job_id": str(job.id), "error": disp_result.error},
             )
-        except Exception:
-            # In local or testing environments where Celery broker is mock/disabled
-            pass
 
         return {
             "status": "triggered",
@@ -251,19 +259,21 @@ class S3EventService:
             job_id=job.id,
         )
 
-        # Dispatch Celery task
-        try:
-            from backend.document.workers.ingestion import process_document_job
-            process_document_job.apply_async(
-                kwargs={
-                    "job_id": str(job.id),
-                    "document_id": str(document_id),
-                    "tenant_id": tenant_id,
-                },
-                queue="ingestion",
+        # Dispatch Celery task with durable dispatch_state tracking
+        from backend.document.services.job_dispatcher import JobDispatcher
+
+        disp_result = await JobDispatcher.dispatch_job(
+            job,
+            session=session,
+            queue="ingestion",
+            force=True,
+        )
+        if not disp_result.success:
+            raise DocumentDomainException(
+                code=DocumentErrorCode.SYS_002,
+                message="Failed to dispatch document job to worker queue",
+                detail={"job_id": str(job.id), "error": disp_result.error},
             )
-        except Exception:
-            pass
 
         return {
             "document_id": str(document_id),

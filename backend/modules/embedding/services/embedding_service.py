@@ -84,8 +84,15 @@ class EmbeddingService:
                     detail={"used": used_tokens, "quota": max_token_quota},
                 )
 
-        manager = EmbeddingManager(provider_name=provider, model_name=model_name)
-        resolved_provider = provider or "openai"
+        from backend.core.config import get_settings
+
+        emb_settings = get_settings().embeddings
+        resolved_provider = (provider or emb_settings.default_provider or "local").strip().lower()
+        resolved_model = model_name
+        if resolved_model is None and resolved_provider == "local":
+            resolved_model = emb_settings.local_model
+
+        manager = EmbeddingManager(provider_name=resolved_provider, model_name=resolved_model)
 
         job = EmbeddingJob(
             tenant_id=tenant_id,
@@ -376,16 +383,22 @@ class EmbeddingService:
 
                     new_recs = []
                     for idx, chunk in enumerate(chunks_to_vectorize):
+                        vec = result.embeddings[idx]
+                        if len(vec) != manager.dimension:
+                            raise InvalidInputError(
+                                f"Embedding dimension mismatch for provider '{provider_used}': "
+                                f"expected {manager.dimension}, got {len(vec)}."
+                            )
                         new_recs.append(
                             ChunkEmbedding(
                                 tenant_id=tenant_id,
                                 chunk_id=chunk.id,
                                 document_version_id=job.document_version_id,
                                 content_hash=chunk.content_hash,
-                                provider=job.provider,
+                                provider=provider_used,
                                 model_name=job.model_name,
-                                dimension=manager.dimension,
-                                embedding_vector=result.embeddings[idx],
+                                dimension=len(vec),
+                                embedding_vector=vec,
                             )
                         )
 
@@ -429,6 +442,9 @@ class EmbeddingService:
                     except Exception as rel_err:
                         logger.warning("Failed to release chunk embedding lock", error=str(rel_err))
 
+            if hasattr(self.repository, "session") and hasattr(self.repository.session, "commit"):
+                await self.repository.session.commit()
+
             job = (
                 await self.repository.get_job_by_id_and_tenant(job_id, tenant_id)
             ) or job
@@ -454,6 +470,8 @@ class EmbeddingService:
         completed_job = await self.repository.update_job_progress(
             job_id, tenant_id, status="COMPLETED"
         )
+        if hasattr(self.repository, "session") and hasattr(self.repository.session, "commit"):
+            await self.repository.session.commit()
         final_job = completed_job if isinstance(completed_job, EmbeddingJob) else job
         if self.event_dispatcher and final_job:
             payload = create_embedding_event(

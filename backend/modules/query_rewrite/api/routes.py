@@ -16,7 +16,7 @@ _orchestrator = RewriteOrchestrator()
 )
 async def rewrite_query(request: RewriteRequestDTOv2) -> RewriteResultDTO:
     """Select and execute the optimal query rewrite strategy based on confidence signals."""
-    return _orchestrator.rewrite(request)
+    return await _orchestrator.rewrite(request)
 
 
 @router.get(

@@ -36,7 +36,8 @@ class LLMAuditService:
     ) -> None:
         """Process and asynchronously store telemetry without blocking chat."""
         settings = get_settings()
-        audit_mode = getattr(settings.llm, "audit_mode", "hash_only")
+        llm_cfg = getattr(settings, "llm", None) or getattr(settings, "ai", None)
+        audit_mode = getattr(llm_cfg, "audit_mode", "hash_only")
 
         # 1. Always hash the prompt for exact matching/clustering
         full_prompt = f"{system_prompt_text or ''}\n{prompt_text}"

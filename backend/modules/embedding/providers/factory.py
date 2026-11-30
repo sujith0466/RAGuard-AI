@@ -54,8 +54,12 @@ class EmbeddingProviderFactory:
         Raises:
             EmbeddingDomainException (`EMB_001` or `EMB_005`) if provider is unsupported or uninitialized.
         """
-        # Default to 'openai' if not specified (checked against settings in service layer)
-        target_provider = (provider_name or "openai").lower()
+        from backend.core.config import get_settings
+
+        settings = get_settings().embeddings
+        target_provider = (provider_name or settings.default_provider or "local").strip().lower()
+        if model_name is None and target_provider == "local":
+            model_name = settings.local_model
 
         # Build a unique cache key based on provider configuration
         cache_key = f"{target_provider}::{model_name}::{api_key}"
@@ -132,12 +136,12 @@ class EmbeddingProviderFactory:
             ProviderInfoDTO(
                 provider="local",
                 display_name="Local HuggingFace / ONNX Embeddings",
-                description="Self-hosted, air-gapped dense vectorization using local sentence-transformers / BGE.",
+                description="Self-hosted, air-gapped dense vectorization using local sentence-transformers.",
                 is_available="local" in _PROVIDER_REGISTRY,
                 models=[
                     ProviderModelInfoDTO(
-                        model_name="BAAI/bge-large-en-v1.5",
-                        dimension=1024,
+                        model_name="all-MiniLM-L6-v2",
+                        dimension=384,
                         max_input_tokens=512,
                         is_default=True,
                     ),

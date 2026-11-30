@@ -56,7 +56,7 @@ services:
     container_name: veritas-rag-redis
     restart: unless-stopped
     <<: *logging-opts
-    command: redis-server --save 60 1 --loglevel warning --maxmemory 256mb --maxmemory-policy allkeys-lru
+    command: redis-server --save 60 1 --loglevel warning --maxmemory 256mb --maxmemory-policy noeviction
     volumes:
       - redis-data:/data
     networks:
@@ -129,7 +129,7 @@ services:
       REDIS_HOST: redis
       CELERY_BROKER_URL: redis://redis:6379/1
       CELERY_RESULT_BACKEND: redis://redis:6379/2
-    command: ["celery", "-A", "backend.tasks.celery_app", "worker", "--loglevel=info", "--concurrency=2"]
+    command: ["celery", "-A", "backend.tasks.celery_app", "worker", "--loglevel=info", "--concurrency=2", "-Q", "ingestion,indexing,embeddings,retrieval,default,retention,webhooks,high,medium,folders.critical,folders.purge,jobs.high,jobs.default,jobs.dlq,health,evaluation,ai"]
     depends_on:
       backend:
         condition: service_healthy

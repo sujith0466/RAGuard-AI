@@ -123,8 +123,25 @@ async def _async_execute_batch_search(
     try:
         async with session_factory() as session:
             repository = RetrievalRepository(session)
-            # Default embedding provider (OpenAI or Local fallback)
-            embedding_provider = OpenAIEmbeddingProvider()
+            from backend.modules.embedding.providers.factory import EmbeddingProviderFactory
+
+            emb_settings = get_settings().embeddings
+            prov_name = (emb_settings.default_provider or "local").strip().lower()
+            model_name = (
+                emb_settings.local_model
+                if prov_name == "local"
+                else (emb_settings.openai_model if prov_name == "openai" else emb_settings.cohere_model)
+            )
+            api_key = (
+                emb_settings.openai_api_key
+                if prov_name == "openai"
+                else (emb_settings.cohere_api_key if prov_name == "cohere" else None)
+            )
+            embedding_provider = EmbeddingProviderFactory.get_provider(
+                provider_name=prov_name,
+                model_name=model_name,
+                api_key=api_key,
+            )
 
             qdrant_prov = _get_qdrant_provider()
             bm25_prov = _get_bm25_provider()

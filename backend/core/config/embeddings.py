@@ -7,7 +7,7 @@ from pydantic_settings import BaseSettings
 class EmbeddingSettings(BaseSettings):
     """Configuration for embedding providers, default models, and batch sizes."""
 
-    default_provider: str = Field(default="openai", alias="DEFAULT_EMBEDDING_PROVIDER")
+    default_provider: str = Field(default="local", alias="DEFAULT_EMBEDDING_PROVIDER")
     openai_api_key: str = Field(default="", alias="OPENAI_API_KEY")
     openai_model: str = Field(
         default="text-embedding-3-large", alias="OPENAI_EMBEDDING_MODEL"

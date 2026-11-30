@@ -5,7 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.core.dependencies.database import get_db
-from backend.core.dependencies.auth import UserContext, require_role, get_current_user
+from backend.core.dependencies.auth import UserContext, require_role
+from backend.core.dependencies.workspace import require_workspace_admin_or_owner
 from backend.core.permissions.rbac import Role
 from backend.core.events.dispatcher import EventDispatcher
 from backend.modules.knowledge_base.schemas.health_score_dto import KnowledgeHealthScoreDTO
@@ -29,11 +30,21 @@ from backend.modules.knowledge_base.services.vector_reindex_service import Vecto
 router = APIRouter(tags=["Knowledge Base"])
 
 
+async def _require_kb_admin(
+    workspace_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserContext = Depends(require_role(Role.ADMIN)),
+) -> UserContext:
+    """Enforce active workspace ADMIN/OWNER membership (or PLATFORM_ADMIN) for KB routes."""
+    await require_workspace_admin_or_owner(workspace_id, current_user, db)
+    return current_user
+
+
 @router.get("/overview", response_model=KnowledgeBaseOverviewDTO)
 async def get_overview(
     workspace_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: UserContext = Depends(require_role(Role.ADMIN)),
+    current_user: UserContext = Depends(_require_kb_admin),
 ) -> Any:
     service = KnowledgeBaseService(db)
     return await service.get_overview(workspace_id)
@@ -45,7 +56,7 @@ async def get_documents(
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
-    current_user: UserContext = Depends(require_role(Role.ADMIN)),
+    current_user: UserContext = Depends(_require_kb_admin),
 ) -> Any:
     service = KnowledgeBaseService(db)
     dtos, _total = await service.get_documents_status(workspace_id, limit, offset)
@@ -56,7 +67,7 @@ async def get_documents(
 async def validate_vector_parity(
     workspace_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: UserContext = Depends(require_role(Role.ADMIN)),
+    current_user: UserContext = Depends(_require_kb_admin),
 ) -> Any:
     service = KnowledgeBaseService(db)
     return await service.validate_vector_parity(workspace_id)
@@ -66,7 +77,7 @@ async def validate_vector_parity(
 async def get_health_score(
     workspace_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: UserContext = Depends(require_role(Role.ADMIN)),
+    current_user: UserContext = Depends(_require_kb_admin),
 ) -> Any:
     service = KnowledgeHealthScoreService(db)
     return await service.get_workspace_health(workspace_id)
@@ -76,7 +87,7 @@ async def get_health_score(
 async def recalculate_health_score(
     workspace_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: UserContext = Depends(require_role(Role.ADMIN)),
+    current_user: UserContext = Depends(_require_kb_admin),
 ) -> Any:
     # Forces immediate recalculation
     service = KnowledgeHealthScoreService(db)
@@ -87,7 +98,7 @@ async def recalculate_health_score(
 async def get_staleness_report(
     workspace_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: UserContext = Depends(require_role(Role.ADMIN)),
+    current_user: UserContext = Depends(_require_kb_admin),
 ) -> Any:
     if current_user.role != Role.PLATFORM_ADMIN.value and current_user.role != Role.PLATFORM_ADMIN:
         user_ws = current_user.workspace_id or (UUID(current_user.tenant_id) if current_user.tenant_id else None)
@@ -110,7 +121,7 @@ async def update_staleness_policy(
     workspace_id: UUID,
     request: StalenessPolicyUpdateRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: UserContext = Depends(get_current_user),
+    current_user: UserContext = Depends(_require_kb_admin),
 ) -> Any:
     from backend.repositories.workspace_settings import WorkspaceSettingsRepository
     from backend.repositories.workspace_settings_history import WorkspaceSettingsHistoryRepository
@@ -151,7 +162,7 @@ async def bulk_remediate_stale_documents(
     workspace_id: UUID,
     request: BulkRemediationRequestDTO,
     db: AsyncSession = Depends(get_db),
-    current_user: UserContext = Depends(require_role(Role.ADMIN)),
+    current_user: UserContext = Depends(_require_kb_admin),
 ) -> Any:
     if current_user.role != Role.PLATFORM_ADMIN.value and current_user.role != Role.PLATFORM_ADMIN:
         user_ws = current_user.workspace_id or (UUID(current_user.tenant_id) if current_user.tenant_id else None)
@@ -167,15 +178,12 @@ async def initiate_reindex(
     workspace_id: UUID,
     request: ReindexRequestDTO,
     db: AsyncSession = Depends(get_db),
-    current_user: UserContext = Depends(require_role(Role.ADMIN)),
+    current_user: UserContext = Depends(_require_kb_admin),
 ) -> Any:
-    service = VectorReindexService(db)
-    try:
-        return await service.initiate_reindex(workspace_id, request)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
-    except RuntimeError as e:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e)) from e
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail="Workspace vector reindexing is temporarily unavailable.",
+    )
 
 
 @router.get("/reindex/{job_id}", response_model=ReindexJobDTO)
@@ -183,7 +191,7 @@ async def get_reindex_job(
     workspace_id: UUID,
     job_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: UserContext = Depends(require_role(Role.ADMIN)),
+    current_user: UserContext = Depends(_require_kb_admin),
 ) -> Any:
     service = VectorReindexService(db)
     job = await service.get_job(workspace_id, job_id)
@@ -197,7 +205,7 @@ async def cancel_reindex_job(
     workspace_id: UUID,
     job_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: UserContext = Depends(require_role(Role.ADMIN)),
+    current_user: UserContext = Depends(_require_kb_admin),
 ) -> Any:
     service = VectorReindexService(db)
     try:
@@ -211,7 +219,7 @@ async def rollback_reindex_job(
     workspace_id: UUID,
     job_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: UserContext = Depends(require_role(Role.ADMIN)),
+    current_user: UserContext = Depends(_require_kb_admin),
 ) -> Any:
     service = VectorReindexService(db)
     try:

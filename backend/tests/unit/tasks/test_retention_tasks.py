@@ -41,11 +41,11 @@ async def test_document_retention_sweep_success():
     mock_factory.return_value.__aexit__ = AsyncMock()
 
     with patch("backend.tasks.retention.get_session_factory", return_value=mock_factory), \
-         patch("backend.tasks.retention.LocalStorageProvider") as mock_storage_cls, \
+         patch("backend.document.storage.factory.StorageProviderFactory.get_provider") as mock_get_prov, \
          patch("backend.tasks.retention.VectorStorageService") as mock_vector_cls:
         mock_storage = MagicMock()
         mock_storage.delete_prefix = AsyncMock()
-        mock_storage_cls.return_value = mock_storage
+        mock_get_prov.return_value = mock_storage
 
         mock_vector = MagicMock()
         mock_vector.remove_archived_document_vectors = AsyncMock(return_value=1)

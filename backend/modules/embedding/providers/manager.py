@@ -90,6 +90,14 @@ class EmbeddingManager:
                     fallback_prov = EmbeddingProviderFactory.get_provider(
                         provider_name=name, model_name=model, api_key=api_key
                     )
+                    if fallback_prov.dimension != self.provider.dimension:
+                        logger.debug(
+                            "Skipping incompatible fallback embedding provider",
+                            primary_dim=self.provider.dimension,
+                            fallback_provider=name,
+                            fallback_dim=fallback_prov.dimension,
+                        )
+                        continue
                     providers_to_try.append(fallback_prov)
                 except Exception:
                     pass

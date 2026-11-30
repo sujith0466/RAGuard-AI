@@ -148,6 +148,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     reset_startup_state()
     logger.info("Veritas RAG shutting down")
 
+    await dispatcher.shutdown(timeout=5.0)
+
     logger.info("Closing infrastructure connections")
     await close_db()
     await close_cache()

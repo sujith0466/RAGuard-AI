@@ -25,12 +25,22 @@ class JobRepository:
         return job
 
     async def get_by_id(
-        self, job_id: uuid.UUID, session: AsyncSession
+        self,
+        job_id: uuid.UUID,
+        session: AsyncSession,
+        tenant_id: str | None = None,
     ) -> ProcessingJob | None:
-        """Fetch a ProcessingJob by its unique ID."""
+        """Fetch a ProcessingJob by its unique ID, optionally scoped by tenant_id."""
         stmt = select(ProcessingJob).where(
             ProcessingJob.id == job_id, ProcessingJob.is_deleted.is_(False)
         )
+        if tenant_id is not None:
+            from backend.document.models.document import Document
+
+            stmt = stmt.join(Document, ProcessingJob.document_id == Document.id).where(
+                Document.tenant_id == str(tenant_id),
+                Document.is_deleted.is_(False),
+            )
         result = await session.execute(stmt)
         return result.scalar_one_or_none()
 

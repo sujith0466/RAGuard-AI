@@ -46,7 +46,12 @@ class ChunkingService:
         factory: SplitterStrategyFactory | None = None,
         validator: ChunkValidator | None = None,
     ) -> None:
-        self.storage = storage_provider or LocalStorageProvider()
+        if storage_provider is not None:
+            self.storage = storage_provider
+        else:
+            from backend.document.storage.factory import StorageProviderFactory
+
+            self.storage = StorageProviderFactory.get_provider()
         self.factory = factory or SplitterStrategyFactory()
         self.validator = validator or ChunkValidator()
 
@@ -174,7 +179,25 @@ class ChunkingService:
             tenant_id, document_id, content_hashes
         )
 
+        page_spans = (version.metadata_json or {}).get("page_spans", [])
+        text_cursor = 0
         for idx, dto in enumerate(dtos):
+            resolved_pages = dto.page_numbers
+            if not resolved_pages and isinstance(page_spans, list) and page_spans:
+                probe = dto.content[:80]
+                pos = normalized_text.find(probe, text_cursor)
+                if pos == -1:
+                    pos = normalized_text.find(probe)
+                if pos != -1:
+                    end_pos = pos + len(dto.content)
+                    resolved_pages = [
+                        int(sp["page"])
+                        for sp in page_spans
+                        if isinstance(sp, dict)
+                        and sp.get("end_char", 0) > pos
+                        and sp.get("start_char", 0) < end_pos
+                    ]
+                    text_cursor = max(text_cursor, pos)
             content_hash = content_hashes[idx]
 
             # Check for deduplication
@@ -207,7 +230,7 @@ class ChunkingService:
                 strategy_used=strategy_code,
                 token_count=dto.token_count,
                 character_count=dto.character_count,
-                page_numbers=dto.page_numbers or None,
+                page_numbers=resolved_pages or None,
                 section_path=dto.section_path or None,
                 metadata_json=metadata or None,
                 is_embedded=False,
