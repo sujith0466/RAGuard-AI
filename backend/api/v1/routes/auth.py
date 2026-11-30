@@ -583,11 +583,34 @@ async def complete_change_password(
 async def get_me(
     request: Request,
     user: UserContext = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[UserContext]:
     """Return the currently authenticated user profile."""
+    hydrated_user = user
+    if user.display_name is None or user.username is None:
+        try:
+            from sqlalchemy import select
+            from backend.models.entities.user import User
+
+            stmt = select(User.display_name, User.username).where(
+                User.id == user.id,
+                User.is_deleted == False,
+            )
+            result = await db.execute(stmt)
+            row = result.first()
+            if row is not None:
+                hydrated_user = user.model_copy(
+                    update={
+                        "display_name": user.display_name if user.display_name is not None else row[0],
+                        "username": user.username if user.username is not None else row[1],
+                    }
+                )
+        except Exception:
+            pass
+
     return SuccessResponse(
         success=True,
-        data=user,
+        data=hydrated_user,
         metadata=_build_metadata(request),
     )
 

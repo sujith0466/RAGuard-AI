@@ -33,7 +33,9 @@ def mock_workspace_settings_repo():
 
 @pytest.fixture
 def mock_workspace_member_repo():
-    return AsyncMock()
+    repo = AsyncMock()
+    repo.count_user_owned_workspaces.return_value = 0
+    return repo
 
 
 @pytest.fixture

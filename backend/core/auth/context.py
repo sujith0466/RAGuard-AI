@@ -47,6 +47,8 @@ class UserContext(BaseModel):
 
     id: uuid.UUID = Field(description="Internal PostgreSQL user primary key")
     email: str = Field(description="User email address")
+    display_name: str | None = Field(default=None, description="User display name")
+    username: str | None = Field(default=None, description="User username")
     role: Role = Field(default=Role.VIEWER, description="Assigned platform role")
     is_active: bool = Field(default=True, description="Account active status")
     is_verified: bool = Field(default=True, description="Account email verification status")

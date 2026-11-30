@@ -56,6 +56,7 @@ from backend.api.v1.schemas.workspace_settings import (
 )
 from backend.core.auth.context import UserContext
 from backend.core.dependencies.auth import get_current_user, require_role
+from backend.core.dependencies.rate_limit import RateLimit
 from backend.core.dependencies.database import (
     get_db,
     get_join_code_service,
@@ -89,7 +90,11 @@ from backend.services.workspace.management_service import (
     WorkspaceNotFoundError,
     WorkspaceUnauthorizedError,
 )
-from backend.services.workspace.provisioning_service import WorkspaceProvisioningService
+from backend.services.workspace.provisioning_service import (
+    WorkspaceProvisioningConflictError,
+    WorkspaceProvisioningService,
+    WorkspaceQuotaExceededError,
+)
 from backend.services.workspace.settings_service import WorkspaceSettingsService
 from backend.services.workspace.workspace_switching_service import (
     WorkspaceSwitchError,
@@ -108,6 +113,18 @@ logger = structlog.get_logger(__name__)
     response_model=WorkspaceResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Create a new workspace",
+    dependencies=[
+        Depends(
+            RateLimit(
+                action="workspace_create",
+                limit=5,
+                window=3600,
+                domain="api",
+                key_type="global_user",
+                degradation_policy="fail_closed",
+            )
+        )
+    ],
 )
 async def create_workspace(
     request: CreateWorkspaceRequest,
@@ -145,8 +162,12 @@ async def create_workspace(
                 updated_at=workspace.updated_at,
             ),
         )
+    except WorkspaceQuotaExceededError as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e)) from e
+    except WorkspaceProvisioningConflictError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
     except Exception as e:
         logger.exception("Failed to create workspace")
         raise HTTPException(

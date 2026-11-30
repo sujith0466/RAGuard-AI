@@ -42,23 +42,26 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   createWorkspace: async (name: string, description?: string) => {
     set({ isLoading: true, error: null });
     try {
-      const response = await workspaceService.createWorkspace(name, description);
+      const createdWorkspace = await workspaceService.createWorkspace(name, description);
+      if (!createdWorkspace || !createdWorkspace.id) {
+        throw new Error('Invalid workspace response received from server.');
+      }
       set((state) => ({
-        workspaces: [...state.workspaces, response.data],
-        currentWorkspace: response.data,
+        workspaces: [...state.workspaces, createdWorkspace],
+        currentWorkspace: createdWorkspace,
       }));
       // Authoritatively establish session context as creator (OWNER)
-      try {
-        await get().switchWorkspace(response.data.id);
-      } catch (switchErr) {
-        console.warn('Auto-switch after workspace creation fallback:', switchErr);
-      }
+      await get().switchWorkspace(createdWorkspace.id);
       set({ isLoading: false });
-      return response.data;
+      return createdWorkspace;
     } catch (error: any) {
-      set({ 
-        error: error.response?.data?.detail || 'Failed to create workspace',
-        isLoading: false 
+      const detail =
+        error?.response?.data?.detail ||
+        error?.message ||
+        'Failed to create workspace';
+      set({
+        error: detail,
+        isLoading: false,
       });
       throw error;
     }

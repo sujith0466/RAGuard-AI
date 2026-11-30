@@ -41,12 +41,11 @@ class WorkspaceService {
   /**
    * Create a new workspace
    */
-  async createWorkspace(name: string, description?: string): Promise<WorkspaceResponse> {
-    const response = await post<WorkspaceResponse>('/api/v1/workspaces', {
+  async createWorkspace(name: string, description?: string): Promise<Workspace> {
+    return post<Workspace>('/api/v1/workspaces', {
       name,
       description
     });
-    return response;
   }
 
   /**

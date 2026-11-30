@@ -12,9 +12,9 @@ class WorkspaceRepository(BaseRepository[Workspace]):
         super().__init__(session, Workspace)
 
     async def exists_by_slug(self, slug: str) -> bool:
+        """Check whether a slug is already reserved (including soft-deleted workspaces)."""
         stmt = select(self.model_class.id).where(
             self.model_class.slug == slug,
-            self.model_class.is_deleted == False
         )
         result = await self.session.execute(stmt)
         return result.scalars().first() is not None
@@ -28,9 +28,9 @@ class WorkspaceRepository(BaseRepository[Workspace]):
         return result.scalars().first()
 
     async def exists_by_public_id(self, public_id: str) -> bool:
+        """Check whether a public_id is already reserved (including soft-deleted workspaces)."""
         stmt = select(self.model_class.id).where(
             self.model_class.public_id == public_id,
-            self.model_class.is_deleted == False
         )
         result = await self.session.execute(stmt)
         return result.scalars().first() is not None

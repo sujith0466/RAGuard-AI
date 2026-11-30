@@ -14,7 +14,7 @@ services:
       - .env
     environment:
       - ENVIRONMENT=production
-      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-raguard}:${POSTGRES_PASSWORD:-raguard}@postgres:5432/${POSTGRES_DB:-raguard_db}
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-raguard}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-raguard_db}
       - REDIS_URL=redis://redis:6379/0
       - CELERY_BROKER_URL=redis://redis:6379/1
       - CELERY_RESULT_BACKEND=redis://redis:6379/2
@@ -66,7 +66,7 @@ services:
     environment:
       - ENVIRONMENT=production
       - PYTHONPATH=/app
-      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-raguard}:${POSTGRES_PASSWORD:-raguard}@postgres:5432/${POSTGRES_DB:-raguard_db}
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-raguard}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-raguard_db}
       - REDIS_URL=redis://redis:6379/0
       - CELERY_BROKER_URL=redis://redis:6379/1
       - CELERY_RESULT_BACKEND=redis://redis:6379/2
@@ -243,8 +243,8 @@ services:
     image: minio/minio:RELEASE.2023-09-07T02-05-02Z
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-admin}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-password123}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}
     volumes:
       - minio_data:/data
     ports:
@@ -290,8 +290,8 @@ services:
     ports:
       - "3000:3000"
     environment:
-      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
-      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-}
       - GF_USERS_ALLOW_SIGN_UP=false
     volumes:
       - ./infrastructure/monitoring/grafana/provisioning:/etc/grafana/provisioning

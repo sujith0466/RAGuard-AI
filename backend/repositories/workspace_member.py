@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from backend.models.entities.user import User
-from backend.models.entities.workspace import Workspace
+from backend.models.entities.workspace import Workspace, WorkspaceStatus
 from backend.models.entities.workspace_member import MemberStatus, WorkspaceMember, WorkspaceRole
 from backend.repositories.base import BaseRepository
 
@@ -145,6 +145,23 @@ class WorkspaceMemberRepository(BaseRepository[WorkspaceMember]):
             self.model_class.workspace_id == workspace_id,
             self.model_class.role == WorkspaceRole.OWNER.value,
             self.model_class.is_deleted == False,
+        )
+        result = await self.session.execute(stmt)
+        return result.scalar() or 0
+
+    async def count_user_owned_workspaces(self, user_id: uuid.UUID) -> int:
+        """Count active non-deleted workspaces owned by the given user."""
+        stmt = (
+            select(func.count(self.model_class.id))
+            .join(Workspace, Workspace.id == self.model_class.workspace_id)
+            .where(
+                self.model_class.user_id == user_id,
+                self.model_class.role == WorkspaceRole.OWNER.value,
+                self.model_class.status == MemberStatus.ACTIVE.value,
+                self.model_class.is_deleted == False,
+                Workspace.is_deleted == False,
+                Workspace.status != WorkspaceStatus.DELETED.value,
+            )
         )
         result = await self.session.execute(stmt)
         return result.scalar() or 0

@@ -6,7 +6,23 @@ from datetime import datetime
 
 class CreateWorkspaceRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=100, description="Name of the workspace")
-    description: str | None = Field(None, max_length=1024, description="Optional description of the workspace")
+    description: str | None = Field(None, max_length=1000, description="Optional description of the workspace")
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, v: str) -> str:
+        v = v.strip()
+        if len(v) < 2:
+            raise ValueError("Workspace name must be at least 2 characters long")
+        return v
+
+    @field_validator("description")
+    @classmethod
+    def validate_description(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        v = v.strip()
+        return v or None
 
 
 

@@ -30,7 +30,7 @@ def RateLimit(
     limit: int,
     window: int,
     domain: str = "api",
-    key_type: str = "multi_tier",  # "multi_tier", "composite", "ip", "tenant", "user"
+    key_type: str = "multi_tier",  # "multi_tier", "composite", "ip", "tenant", "user", "global_user"
     degradation_policy: str | None = None,
     ip_limit: int | None = None,
     tenant_limit: int | None = None,
@@ -109,6 +109,8 @@ def RateLimit(
         elif key_type == "user" and user_id:
             tenant_scope = tenant_id if tenant_id else "global"
             tiers_to_check.append((tenant_scope, f"{action}:user", f"user:{user_id}", eff_user_limit))
+        elif key_type == "global_user" and user_id:
+            tiers_to_check.append(("global", f"{action}:user", f"user:{user_id}", eff_user_limit))
         else:
             # Default multi-tier / composite: enforce all applicable tiers independently
             # Tier 1: IP tier (always enforced)

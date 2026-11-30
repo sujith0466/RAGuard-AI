@@ -125,10 +125,13 @@ def _validate_admin_settings_whitelist(patch_data: dict[str, Any]) -> None:
                             )
 
 
-def _compute_settings_hash(settings_dict: dict[str, Any]) -> str:
+def compute_settings_hash(settings_dict: dict[str, Any]) -> str:
     """Deterministic SHA-256 hash of canonical JSON settings payload."""
     canonical_json = json.dumps(settings_dict, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical_json.encode("utf-8")).hexdigest()
+
+
+_compute_settings_hash = compute_settings_hash
 
 
 def _deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:

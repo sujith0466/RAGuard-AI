@@ -153,9 +153,9 @@ class AdmissionControlMiddleware(BaseHTTPMiddleware):
 
     @property
     def redis(self) -> Redis[Any]:
-        if self._redis is None:
-            self._redis = get_redis_client()
-        return self._redis
+        if self._redis is not None:
+            return self._redis
+        return get_redis_client()
 
     def _is_mutating_request(self, request: Request) -> bool:
         if request.method not in self.MUTATING_METHODS:

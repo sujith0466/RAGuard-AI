@@ -66,10 +66,9 @@ describe('WS-A8: Create & Join Workspace Workflows', () => {
         updated_at: new Date().toISOString(),
       };
 
-      vi.mocked(workspaceService.createWorkspace).mockResolvedValueOnce({
-        success: true,
-        data: mockCreatedWorkspace as any,
-      });
+      vi.mocked(workspaceService.createWorkspace).mockResolvedValueOnce(
+        mockCreatedWorkspace as any
+      );
 
       vi.mocked(workspaceService.switchWorkspace).mockResolvedValueOnce({
         success: true,
@@ -185,8 +184,9 @@ describe('WS-A8: Create & Join Workspace Workflows', () => {
 
       // Clean up async promise
       resolveCreation({
-        success: true,
-        data: { id: 'ws-1', name: 'Acme Security', slug: 'acme-sec' },
+        id: 'ws-1',
+        name: 'Acme Security',
+        slug: 'acme-sec',
       });
     });
 
@@ -212,8 +212,113 @@ describe('WS-A8: Create & Join Workspace Workflows', () => {
       fireEvent.click(submitBtn);
 
       await waitFor(() => {
-        expect(screen.getByText(/email verification required to create a workspace/i)).toBeInTheDocument();
+        const alert = screen.getByRole('alert');
+        expect(alert).toHaveTextContent(/email verification required to create a workspace/i);
+        expect(alert).toHaveAttribute('aria-live', 'assertive');
+        expect(nameInput).toHaveAttribute('aria-invalid', 'true');
       });
+    });
+
+    it('5. Surfaces switchWorkspace failure without navigating to /dashboard', async () => {
+      const mockCreatedWorkspace = {
+        id: 'ws-created-uuid-2',
+        name: 'Switch Fail Lab',
+        slug: 'switch-fail-lab',
+        status: 'ACTIVE',
+        provisioning_status: 'READY',
+        updated_at: new Date().toISOString(),
+      };
+      vi.mocked(workspaceService.createWorkspace).mockResolvedValueOnce(mockCreatedWorkspace as any);
+      vi.mocked(workspaceService.switchWorkspace).mockRejectedValueOnce(new Error('Switch session failed'));
+
+      render(
+        <MemoryRouter initialEntries={['/workspaces/new']}>
+          <Routes>
+            <Route path="/workspaces/new" element={<CreateWorkspace />} />
+            <Route path="/dashboard" element={<div data-testid="dashboard-dest">Workspace Dashboard</div>} />
+          </Routes>
+        </MemoryRouter>
+      );
+
+      fireEvent.change(screen.getByLabelText(/workspace name/i), { target: { value: 'Switch Fail Lab' } });
+      fireEvent.click(screen.getByRole('button', { name: /create workspace/i }));
+
+      await waitFor(() => {
+        expect(screen.getByRole('alert')).toHaveTextContent(/switch session failed/i);
+      });
+      expect(screen.queryByTestId('dashboard-dest')).not.toBeInTheDocument();
+    });
+
+    it('6. Routes back navigation to /onboarding for new users and /dashboard for active workspace users', async () => {
+      const { unmount } = render(
+        <MemoryRouter initialEntries={['/workspaces/new']}>
+          <Routes>
+            <Route path="/workspaces/new" element={<CreateWorkspace />} />
+            <Route path="/onboarding" element={<div data-testid="onboarding-dest">Onboarding</div>} />
+            <Route path="/dashboard" element={<div data-testid="dashboard-dest">Dashboard</div>} />
+          </Routes>
+        </MemoryRouter>
+      );
+
+      const onboardingBtn = screen.getByRole('button', { name: /back to onboarding/i });
+      fireEvent.click(onboardingBtn);
+      expect(screen.getByTestId('onboarding-dest')).toBeInTheDocument();
+      unmount();
+
+      useWorkspaceStore.setState({
+        currentWorkspace: {
+          id: 'ws-existing',
+          name: 'Existing WS',
+          slug: 'existing-ws',
+          status: 'ACTIVE',
+          provisioning_status: 'READY',
+          updated_at: new Date().toISOString(),
+        },
+      });
+
+      render(
+        <MemoryRouter initialEntries={['/workspaces/new']}>
+          <Routes>
+            <Route path="/workspaces/new" element={<CreateWorkspace />} />
+            <Route path="/onboarding" element={<div data-testid="onboarding-dest">Onboarding</div>} />
+            <Route path="/dashboard" element={<div data-testid="dashboard-dest">Dashboard</div>} />
+          </Routes>
+        </MemoryRouter>
+      );
+
+      const dashboardBtn = screen.getByRole('button', { name: /back to dashboard/i });
+      fireEvent.click(dashboardBtn);
+      expect(screen.getByTestId('dashboard-dest')).toBeInTheDocument();
+    });
+
+    it('7. Renders display_name -> username -> email prefix fallback, aligned description maxLength, and accessible semantic theme classes', () => {
+      useAuthStore.setState({
+        user: {
+          id: 'user-99',
+          email: 'fallback.user@example.com',
+          display_name: null,
+          full_name: null,
+          username: 'fallback_handle',
+          role: 'viewer',
+          tenant_id: null,
+        } as any,
+        status: 'AUTHENTICATED',
+      });
+
+      const { container } = render(
+        <MemoryRouter initialEntries={['/workspaces/new']}>
+          <CreateWorkspace />
+        </MemoryRouter>
+      );
+
+      expect(screen.getByTestId('authenticated-identity-badge')).toHaveTextContent('fallback_handle');
+      const nameInput = screen.getByLabelText(/workspace name/i);
+      const descInput = screen.getByLabelText(/description/i);
+      expect(nameInput).not.toHaveAttribute('autofocus');
+      expect(nameInput).toHaveAttribute('aria-required', 'true');
+      expect(descInput).toHaveAttribute('maxLength', '1000');
+      expect(container.innerHTML).not.toContain('bg-slate-950');
+      expect(container.innerHTML).not.toContain('bg-slate-900');
     });
   });
 
