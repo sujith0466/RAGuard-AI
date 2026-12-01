@@ -95,6 +95,12 @@ services:
         reservations:
           cpus: "0.1"
           memory: "256M"
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A backend.tasks.celery_app inspect ping -d celery@$$HOSTNAME --timeout=5 | grep -q OK"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
 
   beat:
     build:
@@ -125,6 +131,12 @@ services:
         reservations:
           cpus: "0.05"
           memory: "64M"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import glob, sys; procs = [open(p).read() for p in glob.glob('/proc/[0-9]*/cmdline')]; sys.exit(0 if any('celery' in c and 'beat' in c for c in procs) else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
 
   frontend:
     build:
@@ -180,6 +192,7 @@ services:
       DB_USER: ${POSTGRES_USER:-raguard}
       DB_PASSWORD: ${POSTGRES_PASSWORD}
       DB_NAME: ${POSTGRES_DB:-raguard_db}
+      AUTH_TYPE: scram-sha-256
       POOL_MODE: transaction
       MAX_CLIENT_CONN: 1000
       DEFAULT_POOL_SIZE: 20
