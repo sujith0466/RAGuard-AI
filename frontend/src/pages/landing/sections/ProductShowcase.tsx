@@ -333,7 +333,7 @@ export function ProductShowcase() {
   const [activeTab, setActiveTab] = useState(TABS[0].id)
 
   return (
-    <section id="platform" className="py-24 overflow-hidden relative">
+    <section className="py-20 lg:py-24 overflow-hidden relative">
       <div className="container mx-auto px-4 md:px-8 max-w-7xl">
         <FadeUp>
           <SectionHeading

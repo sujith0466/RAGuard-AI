@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Menu, X, LogOut } from 'lucide-react'
@@ -8,6 +8,11 @@ import { MagneticButton } from '@/components/motion/MagneticButton'
 import { useAuthStore } from '@/stores/authStore'
 import { UserMenu } from '@/components/navigation/UserMenu'
 import { storage, STORAGE_KEYS } from '@/utils/storage'
+import { getLayeredAnchorTop } from '@/pages/landing/components/LayeredSection'
+
+const NAVBAR_OFFSET = 80
+const NAV_SECTION_IDS = ['platform', 'features', 'security', 'architecture'] as const
+const POST_ARCHITECTURE_ID = 'enterprise-teams'
 
 export function Navbar() {
   const [scrolled, setScrolled] = useState(false)
@@ -24,25 +29,52 @@ export function Navbar() {
   const navigate = useNavigate()
   const location = useLocation()
 
-  useEffect(() => {
-    const handleScroll = () => {
-      setScrolled(window.scrollY > 70)
+  const resolveActiveSection = useCallback((): string => {
+    if (location.pathname !== '/') return ''
 
-      // Update active section
-      const sections = ['platform', 'features', 'security', 'architecture']
-      for (const section of [...sections].reverse()) {
-        const el = document.getElementById(section)
-        if (el && window.scrollY >= (el.offsetTop - 100)) {
-          setActiveSection(section)
-          return
-        }
-      }
-      if (window.scrollY < 200) setActiveSection('')
+    const scrollPos = window.scrollY + NAVBAR_OFFSET + 48
+    const postArchEl = document.getElementById(POST_ARCHITECTURE_ID)
+    if (postArchEl && scrollPos >= getLayeredAnchorTop(postArchEl)) {
+      return ''
     }
-    window.addEventListener('scroll', handleScroll)
-    handleScroll()
-    return () => window.removeEventListener('scroll', handleScroll)
-  }, [])
+
+    for (const section of [...NAV_SECTION_IDS].reverse()) {
+      const el = document.getElementById(section)
+      if (el && scrollPos >= getLayeredAnchorTop(el)) {
+        return section
+      }
+    }
+
+    return ''
+  }, [location.pathname])
+
+  useEffect(() => {
+    let rafId = 0
+
+    const updateNavState = () => {
+      rafId = 0
+      const nextScrolled = window.scrollY > 70
+      setScrolled((prev) => (prev === nextScrolled ? prev : nextScrolled))
+
+      const nextActive = resolveActiveSection()
+      setActiveSection((prev) => (prev === nextActive ? prev : nextActive))
+    }
+
+    const onScrollOrResize = () => {
+      if (rafId) return
+      rafId = window.requestAnimationFrame(updateNavState)
+    }
+
+    updateNavState()
+    window.addEventListener('scroll', onScrollOrResize, { passive: true })
+    window.addEventListener('resize', onScrollOrResize, { passive: true })
+
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId)
+      window.removeEventListener('scroll', onScrollOrResize)
+      window.removeEventListener('resize', onScrollOrResize)
+    }
+  }, [resolveActiveSection])
 
   const handleLaunch = () => {
     if (isAuthenticated) {
@@ -56,15 +88,27 @@ export function Navbar() {
     e.preventDefault()
     setMobileMenuOpen(false)
     if (location.pathname !== '/') {
-      navigate('/')
-      setTimeout(() => {
-        const el = document.getElementById(id)
-        if (el) el.scrollIntoView({ behavior: 'smooth' })
-      }, 100)
-    } else {
-      const el = document.getElementById(id)
-      if (el) el.scrollIntoView({ behavior: 'smooth' })
-      else if (id === '') window.scrollTo({ top: 0, behavior: 'smooth' })
+      navigate(id ? `/#${id}` : '/')
+      return
+    }
+
+    if (id === '') {
+      if (window.location.hash) {
+        window.history.pushState(null, '', '/')
+      }
+      setActiveSection('')
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+      return
+    }
+
+    const el = document.getElementById(id)
+    if (el) {
+      if (window.location.hash !== `#${id}`) {
+        window.history.pushState(null, '', `#${id}`)
+      }
+      const targetTop = Math.max(0, getLayeredAnchorTop(el) - NAVBAR_OFFSET)
+      setActiveSection(id)
+      window.scrollTo({ top: targetTop, behavior: 'smooth' })
     }
   }
 
@@ -128,6 +172,7 @@ export function Navbar() {
                 href={`#${link.href}`}
                 onClick={(e) => handleScrollTo(e, link.href)}
                 onMouseEnter={() => setHoveredLink(link.label)}
+                aria-current={isActive ? 'location' : undefined}
                 className={cn(
                   "relative px-4 py-2 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-full",
                   isActive ? "text-foreground" : "text-muted-foreground hover:text-foreground"
@@ -200,6 +245,7 @@ export function Navbar() {
                   key={link.label}
                   href={`#${link.href}`}
                   onClick={(e) => handleScrollTo(e, link.href)}
+                  aria-current={activeSection === link.href ? 'location' : undefined}
                   initial={{ opacity: 0, x: -10 }}
                   animate={{ opacity: 1, x: 0 }}
                   transition={{ delay: i * 0.05 }}

@@ -95,7 +95,7 @@ export function FAQ() {
     <section
       id="faq"
       aria-label="Frequently Asked Questions"
-      className="py-28 md:py-36 bg-surface/30 border-t border-border/70 relative overflow-hidden"
+      className="py-28 md:py-36 bg-background border-t border-border/70 relative overflow-hidden"
     >
       {/* ─── Ambient Atmospheric Background ─── */}
       <div className="absolute inset-0 pointer-events-none -z-10 overflow-hidden">

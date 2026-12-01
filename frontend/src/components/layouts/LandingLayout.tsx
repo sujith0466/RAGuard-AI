@@ -7,6 +7,7 @@ import { LandingBackground } from '@/components/landing/background/LandingBackgr
 
 export function LandingLayout() {
   const location = useLocation()
+  const isLandingHome = location.pathname === '/'
 
   useEffect(() => {
     if (!location.hash) {
@@ -22,7 +23,7 @@ export function LandingLayout() {
         <main className="flex-1 flex flex-col relative z-0">
           <Outlet />
         </main>
-        <Footer />
+        {!isLandingHome && <Footer />}
       </div>
     </MarketingThemeProvider>
   )

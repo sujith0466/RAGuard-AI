@@ -30,7 +30,7 @@ const METRICS = [
 
 export function PlatformMetrics() {
   return (
-    <section className="py-24 border-b border-border/40 bg-surface/30">
+    <section className="py-20 lg:py-24">
       <div className="container mx-auto px-4 md:px-8 max-w-7xl">
         <Stagger className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-12 lg:gap-8 divide-y md:divide-y-0 md:divide-x divide-border/40" staggerDelay={0.1}>
           {METRICS.map((metric) => (

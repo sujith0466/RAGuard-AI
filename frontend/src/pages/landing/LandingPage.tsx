@@ -11,6 +11,8 @@ import { ArchitectureOverview } from './sections/ArchitectureOverview'
 import { UseCases } from './sections/UseCases'
 import { FAQ } from './sections/FAQ'
 import { FinalCTA } from './sections/FinalCTA'
+import { Footer } from '@/components/landing/Footer'
+import { LayeredSection, getLayeredAnchorTop } from './components/LayeredSection'
 
 const SCROLL_STORAGE_KEY = 'veritas-rag:landing-scroll'
 
@@ -30,8 +32,7 @@ export function LandingPage() {
         const targetEl = document.getElementById(targetId)
         if (targetEl) {
           const navOffset = 80
-          const elementPosition = targetEl.getBoundingClientRect().top
-          const offsetPosition = elementPosition + window.scrollY - navOffset
+          const offsetPosition = getLayeredAnchorTop(targetEl) - navOffset
           window.scrollTo({
             top: Math.max(0, offsetPosition),
             behavior: 'instant' as ScrollBehavior,
@@ -157,18 +158,36 @@ export function LandingPage() {
       initial={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2, ease: 'easeOut' }}
+      data-landing-stack="true"
       className="flex flex-col w-full"
     >
-      <HeroSection />
-      <PlatformMetrics />
-      <ProductShowcase />
-      <WhyRaguard />
-      <CoreFeatures />
-      <SecurityCompliance />
-      <ArchitectureOverview />
-      <UseCases />
-      <FAQ />
-      <FinalCTA />
+      <LayeredSection index={0} sectionId="hero" surface="transparent">
+        <HeroSection />
+      </LayeredSection>
+      <LayeredSection id="platform" index={1} sectionId="platform-showcase" surface="background">
+        <PlatformMetrics />
+        <ProductShowcase />
+      </LayeredSection>
+      <LayeredSection index={2} sectionId="why-raguard" surface="background">
+        <WhyRaguard />
+      </LayeredSection>
+      <LayeredSection index={3} sectionId="features-security" surface="background">
+        <CoreFeatures />
+        <SecurityCompliance />
+      </LayeredSection>
+      <LayeredSection index={4} sectionId="architecture-overview" surface="background">
+        <ArchitectureOverview />
+      </LayeredSection>
+      <LayeredSection index={5} sectionId="use-cases" surface="background">
+        <UseCases />
+      </LayeredSection>
+      <LayeredSection index={6} sectionId="faq" surface="background">
+        <FAQ />
+      </LayeredSection>
+      <LayeredSection index={7} sectionId="final-cta-footer" surface="background">
+        <FinalCTA />
+        <Footer />
+      </LayeredSection>
     </motion.div>
   )
 }
