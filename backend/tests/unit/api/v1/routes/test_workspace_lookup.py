@@ -155,3 +155,38 @@ def test_create_workspace_returns_public_id(test_app, client, mock_workspace):
     assert data["data"]["public_id"] == "ACME-7X92KP"
     assert data["data"]["slug"] == "acme-corporation"
     test_app.dependency_overrides.clear()
+
+
+def test_lookup_reflects_configured_open_join_and_approval_policy(test_app, client, mock_workspace):
+    from unittest.mock import patch
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    mock_repo = MagicMock()
+    mock_repo.session = MagicMock(spec=AsyncSession)
+    mock_repo.get_by_public_id = AsyncMock(return_value=mock_workspace)
+    mock_repo.get_by_slug = AsyncMock(return_value=None)
+
+    mock_settings = MagicMock()
+    mock_settings.settings_json = {
+        "open_join": True,
+        "join_code_require_approval": True,
+        "default_join_role": "VIEWER",
+    }
+
+    test_app.dependency_overrides[get_workspace_repository] = lambda: mock_repo
+    try:
+        with patch(
+            "backend.repositories.workspace_settings.WorkspaceSettingsRepository.get_by_workspace_id",
+            new=AsyncMock(return_value=mock_settings),
+        ):
+            response = client.get("/api/v1/workspaces/lookup", params={"identifier": "ACME-7X92KP"})
+    finally:
+        test_app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["joining_mode"] == "OPEN"
+    assert data["open_join"] is True
+    assert data["requires_join_code"] is False
+    assert data["require_approval"] is True
+    assert data["default_join_role"] == "MEMBER"

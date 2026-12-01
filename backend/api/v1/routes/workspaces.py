@@ -214,6 +214,17 @@ async def lookup_workspace(
             detail="Workspace not found.",
         )
 
+    open_join = False
+    require_approval = False
+    repo_session = getattr(workspace_repo, "session", None)
+    if isinstance(repo_session, AsyncSession):
+        from backend.repositories.workspace_settings import WorkspaceSettingsRepository
+        settings_repo = WorkspaceSettingsRepository(repo_session)
+        ws_settings = await settings_repo.get_by_workspace_id(workspace.id)
+        if ws_settings and isinstance(getattr(ws_settings, "settings_json", None), dict):
+            open_join = bool(ws_settings.settings_json.get("open_join", False))
+            require_approval = bool(ws_settings.settings_json.get("join_code_require_approval", False))
+
     return WorkspacePreviewResponse(
         success=True,
         message="Workspace preview retrieved successfully.",
@@ -221,10 +232,10 @@ async def lookup_workspace(
             workspace_id=workspace.public_id,
             workspace_name=workspace.name,
             workspace_slug=workspace.slug,
-            joining_mode=JoiningMode.JOIN_CODE,
-            requires_join_code=True,
-            open_join=False,
-            require_approval=False,
+            joining_mode=JoiningMode.OPEN if open_join else JoiningMode.JOIN_CODE,
+            requires_join_code=not open_join,
+            open_join=open_join,
+            require_approval=require_approval,
             default_join_role="MEMBER",
         ),
     )

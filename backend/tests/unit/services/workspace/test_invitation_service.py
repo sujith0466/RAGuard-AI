@@ -965,3 +965,113 @@ async def test_reinvite_soft_deleted_member_lifecycle_e2e(
     # Historical member remains untouched with is_deleted=True
     assert historical_member.is_deleted is True
     assert historical_member.id == historical_member_id
+
+
+@pytest.mark.asyncio
+async def test_accept_reusable_invitation_already_member_includes_workspace_name(
+    invitation_service,
+    mock_session,
+    mock_workspace_repo,
+    mock_member_repo,
+    mock_invitation_repo,
+):
+    """WJ-01: Already-active member accepting reusable invitation receives workspace_name matching AcceptInvitationData."""
+    from backend.api.v1.schemas.workspace_invitation import AcceptInvitationData
+
+    sample_workspace = Workspace(
+        id=uuid.uuid4(),
+        public_id="ACME-7X92",
+        name="Acme Lab",
+        slug="acme-lab",
+        status="ACTIVE",
+    )
+    raw_token, token_selector, token_hash = generate_invitation_token()
+    user_id = uuid.uuid4()
+    member_id = uuid.uuid4()
+
+    invitation = WorkspaceInvitation(
+        id=uuid.uuid4(),
+        workspace_id=sample_workspace.id,
+        email=None,
+        role="MEMBER",
+        status=InvitationStatus.PENDING.value,
+        token_selector=token_selector,
+        token_hash=token_hash,
+        is_legacy_bound=False,
+        expires_at=datetime.datetime.now(UTC) + datetime.timedelta(days=1),
+        version=1,
+    )
+    mock_invitation_repo.get_by_token_selector_for_update.return_value = invitation
+    mock_workspace_repo.get_by_id.return_value = sample_workspace
+    mock_member_repo.get_membership.return_value = WorkspaceMember(
+        id=member_id,
+        workspace_id=sample_workspace.id,
+        user_id=user_id,
+        role="MEMBER",
+        status="ACTIVE",
+        is_deleted=False,
+    )
+
+    user_ctx = MagicMock()
+    user_ctx.id = user_id
+    user_ctx.email = "member@example.com"
+
+    from unittest.mock import patch
+    with patch(
+        "backend.core.security.admission.validate_user_admission_for_share",
+        new=AsyncMock(return_value=None),
+    ):
+        result = await invitation_service.accept_invitation(
+            session=mock_session,
+            raw_token=raw_token,
+            user_context=user_ctx,
+        )
+
+    assert result["status"] == "ALREADY_MEMBER"
+    assert result["workspace_name"] == sample_workspace.name
+    validated = AcceptInvitationData(**result)
+    assert validated.workspace_name == sample_workspace.name
+    assert validated.member_id == member_id
+
+
+@pytest.mark.asyncio
+async def test_verify_unbound_invitation_with_null_email_succeeds(
+    invitation_service,
+    mock_session,
+    mock_invitation_repo,
+):
+    """WJ-02: Verifying an unbound invitation with email=None validates against VerifyInvitationData."""
+    from backend.api.v1.schemas.workspace_invitation import VerifyInvitationData
+
+    sample_workspace = Workspace(
+        id=uuid.uuid4(),
+        public_id="ACME-7X92",
+        name="Acme Lab",
+        slug="acme-lab",
+        status="ACTIVE",
+    )
+    raw_token, token_selector, token_hash = generate_invitation_token()
+    invitation = WorkspaceInvitation(
+        id=uuid.uuid4(),
+        workspace_id=sample_workspace.id,
+        email=None,
+        role="MEMBER",
+        status=InvitationStatus.PENDING.value,
+        token_selector=token_selector,
+        token_hash=token_hash,
+        expires_at=datetime.datetime.now(UTC) + datetime.timedelta(days=1),
+        version=1,
+    )
+    invitation.workspace = sample_workspace
+    invitation.invited_by = None
+    mock_invitation_repo.get_by_token_selector.return_value = invitation
+
+    result = await invitation_service.verify_invitation_token(
+        session=mock_session,
+        raw_token=raw_token,
+    )
+
+    assert result["email"] is None
+    validated = VerifyInvitationData(**result)
+    assert validated.email is None
+    assert validated.workspace_name == sample_workspace.name

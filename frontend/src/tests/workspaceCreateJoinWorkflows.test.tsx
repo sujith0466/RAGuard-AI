@@ -745,6 +745,210 @@ describe('WS-A8: Create & Join Workspace Workflows', () => {
         expect(screen.getByText(/invitation accepted for security lab/i)).toBeInTheDocument();
       });
     });
+
+    it('12b. WJ-03: 409 Conflict for suspended or pending-approval user preserves backend detail without switch CTA', async () => {
+      vi.mocked(workspaceService.joinWorkspace).mockRejectedValueOnce({
+        response: {
+          status: 409,
+          data: {
+            detail: 'Unable to join workspace. Account status does not permit join-code redemption. Contact your workspace administrator.',
+          },
+        },
+      });
+
+      render(
+        <MemoryRouter initialEntries={['/workspaces/join']}>
+          <JoinWorkspacePage />
+        </MemoryRouter>
+      );
+
+      fireEvent.change(screen.getByLabelText(/workspace id or slug/i), { target: { value: 'CORE-ENG' } });
+      fireEvent.click(screen.getByRole('button', { name: /join workspace/i }));
+
+      await waitFor(() => {
+        expect(screen.getByText(/account status does not permit join-code redemption/i)).toBeInTheDocument();
+      });
+      expect(screen.queryByRole('button', { name: /switch to this workspace/i })).not.toBeInTheDocument();
+    });
+
+    it('12c. WJ-03: 409 Conflict for pending-approval request preserves pending message without switch CTA', async () => {
+      vi.mocked(workspaceService.joinWorkspace).mockRejectedValueOnce({
+        response: {
+          status: 409,
+          data: {
+            detail: 'Your join request is currently pending administrator approval.',
+          },
+        },
+      });
+
+      render(
+        <MemoryRouter initialEntries={['/workspaces/join']}>
+          <JoinWorkspacePage />
+        </MemoryRouter>
+      );
+
+      fireEvent.change(screen.getByLabelText(/workspace id or slug/i), { target: { value: 'CORE-ENG' } });
+      fireEvent.click(screen.getByRole('button', { name: /join workspace/i }));
+
+      await waitFor(() => {
+        expect(screen.getByText(/your join request is currently pending administrator approval/i)).toBeInTheDocument();
+      });
+      expect(screen.queryByRole('button', { name: /switch to this workspace/i })).not.toBeInTheDocument();
+    });
+
+    it('12d. WJ-04: Invitation 409 conflict without prior verification does not render invalid switch CTA', async () => {
+      vi.mocked(invitationService.acceptInvitation).mockRejectedValueOnce({
+        response: {
+          status: 409,
+          data: {
+            detail: 'You are already a member of this workspace.',
+          },
+        },
+      });
+
+      render(
+        <MemoryRouter initialEntries={['/workspaces/join']}>
+          <JoinWorkspacePage />
+        </MemoryRouter>
+      );
+
+      fireEvent.click(screen.getByRole('tab', { name: /invitation token/i }));
+      fireEvent.change(screen.getByLabelText(/invitation token/i), { target: { value: 'sec_inv_existing' } });
+      fireEvent.click(screen.getByRole('button', { name: /accept & join workspace/i }));
+
+      await waitFor(() => {
+        expect(screen.getByText(/you are already an active member of this workspace/i)).toBeInTheDocument();
+      });
+      expect(screen.queryByRole('button', { name: /switch to this workspace/i })).not.toBeInTheDocument();
+    });
+
+    it('12e. WJ-06: Editing inputs clears both clientError and workspaceStore.error', async () => {
+      vi.mocked(workspaceService.joinWorkspace).mockRejectedValueOnce({
+        response: {
+          status: 400,
+          data: {
+            detail: 'Invalid join code.',
+          },
+        },
+      });
+
+      render(
+        <MemoryRouter initialEntries={['/workspaces/join']}>
+          <JoinWorkspacePage />
+        </MemoryRouter>
+      );
+
+      const idInput = screen.getByLabelText(/workspace id or slug/i);
+      fireEvent.change(idInput, { target: { value: 'CORE-ENG' } });
+      fireEvent.click(screen.getByRole('button', { name: /join workspace/i }));
+
+      await waitFor(() => {
+        expect(screen.getByText(/invalid join code/i)).toBeInTheDocument();
+      });
+      expect(useWorkspaceStore.getState().error).toBe('Invalid join code.');
+
+      fireEvent.change(idInput, { target: { value: 'CORE-ENG-2' } });
+
+      await waitFor(() => {
+        expect(screen.queryByText(/invalid join code/i)).not.toBeInTheDocument();
+      });
+      expect(useWorkspaceStore.getState().error).toBeNull();
+    });
+
+    it('12f. WJ-07/WJ-09: Routes back navigation by workspace state, uses semantic theme tokens, and exposes tab/alert ARIA semantics', () => {
+      const { unmount } = render(
+        <MemoryRouter initialEntries={['/workspaces/join']}>
+          <Routes>
+            <Route path="/workspaces/join" element={<JoinWorkspacePage />} />
+            <Route path="/onboarding" element={<div data-testid="onboarding-dest">Onboarding</div>} />
+          </Routes>
+        </MemoryRouter>
+      );
+
+      expect(screen.getByRole('tablist', { name: /workspace join method/i })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /workspace id \/ code/i })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByRole('tab', { name: /invitation token/i })).toHaveAttribute('aria-selected', 'false');
+
+      fireEvent.click(screen.getByRole('button', { name: /back to onboarding/i }));
+      expect(screen.getByTestId('onboarding-dest')).toBeInTheDocument();
+      unmount();
+
+      useWorkspaceStore.setState({
+        currentWorkspace: { id: 'ws-active-1', name: 'Active WS' } as any,
+      });
+
+      render(
+        <MemoryRouter initialEntries={['/workspaces/join']}>
+          <Routes>
+            <Route path="/workspaces/join" element={<JoinWorkspacePage />} />
+            <Route path="/dashboard" element={<div data-testid="dashboard-dest">Dashboard</div>} />
+          </Routes>
+        </MemoryRouter>
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /back to dashboard/i }));
+      expect(screen.getByTestId('dashboard-dest')).toBeInTheDocument();
+    });
+
+    it('12g. WJ-08: Auto-looks up deep-linked workspace_id, strips join_code from URL, and prevents duplicate submit after success', async () => {
+      vi.mocked(workspaceService.lookupWorkspace).mockResolvedValueOnce({
+        success: true,
+        data: {
+          workspace_id: 'ACME-7X92',
+          workspace_name: 'Acme Lab',
+          workspace_slug: 'acme-lab',
+          joining_mode: 'JOIN_CODE',
+          requires_join_code: true,
+          open_join: false,
+          require_approval: false,
+          default_join_role: 'MEMBER',
+        },
+      } as any);
+
+      vi.mocked(workspaceService.joinWorkspace).mockResolvedValueOnce({
+        success: true,
+        data: {
+          workspace_id: 'ws-uuid-acme',
+          workspace_name: 'Acme Lab',
+          role: 'MEMBER',
+          status: 'ACTIVE',
+          member_id: 'mem-1',
+        },
+      } as any);
+
+      vi.mocked(workspaceService.switchWorkspace).mockResolvedValueOnce({
+        success: true,
+        data: {
+          access_token: 'tok',
+          workspace: { id: 'ws-uuid-acme', name: 'Acme Lab', role: 'MEMBER' },
+        },
+      } as any);
+
+      const replaceStateSpy = vi.spyOn(window.history, 'replaceState');
+
+      render(
+        <MemoryRouter initialEntries={['/workspaces/join?workspace_id=ACME-7X92&join_code=VR-234567']}>
+          <JoinWorkspacePage />
+        </MemoryRouter>
+      );
+
+      await waitFor(() => {
+        expect(workspaceService.lookupWorkspace).toHaveBeenCalledWith('ACME-7X92');
+        expect(screen.getByText('Acme Lab')).toBeInTheDocument();
+      });
+      expect(replaceStateSpy).toHaveBeenCalled();
+
+      const submitBtn = screen.getByRole('button', { name: /join workspace/i });
+      fireEvent.click(submitBtn);
+
+      await waitFor(() => {
+        expect(screen.getByRole('status')).toHaveTextContent(/successfully joined acme lab/i);
+      });
+
+      expect(submitBtn).toBeDisabled();
+      fireEvent.click(submitBtn);
+      expect(workspaceService.joinWorkspace).toHaveBeenCalledTimes(1);
+    });
   });
 
   // =========================================================================

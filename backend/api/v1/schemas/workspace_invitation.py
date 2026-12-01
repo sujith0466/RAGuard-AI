@@ -99,7 +99,7 @@ class VerifyInvitationData(BaseModel):
     invitation_id: uuid.UUID
     workspace_id: uuid.UUID
     workspace_name: str
-    email: str
+    email: str | None = None
     role: str
     inviter_email: str | None = None
     expires_at: datetime.datetime

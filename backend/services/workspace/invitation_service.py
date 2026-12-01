@@ -845,6 +845,7 @@ class WorkspaceInvitationService:
                     "status": "ALREADY_MEMBER",
                     "message": "You are already an active member of this workspace.",
                     "workspace_id": str(workspace_id),
+                    "workspace_name": workspace.name,
                     "role": existing_member.role,
                     "member_id": existing_member.id,
                 }
