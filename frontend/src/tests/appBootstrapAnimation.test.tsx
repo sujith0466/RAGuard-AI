@@ -133,7 +133,10 @@ describe('AppBootstrap Startup Animation', () => {
 
     // Advance remaining time past 90ms to verify stage 2 finishes
     await act(async () => {
-      vi.advanceTimersByTime(60)
+      vi.advanceTimersByTime(1)
+    })
+    await act(async () => {
+      vi.advanceTimersByTime(55)
     })
   })
 
@@ -165,5 +168,88 @@ describe('AppBootstrap Startup Animation', () => {
     })
 
     expect(sessionStorage.getItem('raguard_bootstrapped')).toBe('true')
+  })
+
+  it('decouples public landing route without session hint from auth LOADING and dispatches bootstrap-complete on exit start', async () => {
+    localStorage.clear()
+    window.history.pushState({}, '', '/')
+    useAuthStore.setState({ status: 'LOADING', token: null })
+
+    const onBootstrapComplete = vi.fn()
+    window.addEventListener('veritas:bootstrap-complete', onBootstrapComplete)
+
+    await act(async () => {
+      render(<AppBootstrap />)
+    })
+
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    // Tick 1: flush 0ms eligible-stage batch; Tick 2: flush 50ms Launching Workspace handoff
+    await act(async () => {
+      vi.advanceTimersByTime(1)
+    })
+    await act(async () => {
+      vi.advanceTimersByTime(55)
+    })
+
+    expect(vectorService.getHealth).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem('raguard_bootstrapped')).toBe('true')
+    expect(onBootstrapComplete).toHaveBeenCalledTimes(1)
+
+    window.removeEventListener('veritas:bootstrap-complete', onBootstrapComplete)
+  })
+
+  it('blocks protected routes on auth LOADING and starts vector health check as soon as token is acquired (once)', async () => {
+    window.history.pushState({}, '', '/dashboard')
+    useAuthStore.setState({ status: 'LOADING', token: null })
+
+    await act(async () => {
+      render(<AppBootstrap />)
+    })
+
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    await act(async () => {
+      vi.advanceTimersByTime(100)
+    })
+
+    expect(sessionStorage.getItem('raguard_bootstrapped')).toBeNull()
+    expect(vectorService.getHealth).not.toHaveBeenCalled()
+
+    // Token acquired while profile/workspace resolution is still in flight
+    await act(async () => {
+      useAuthStore.setState({ token: 'jwt-in-flight-token' })
+    })
+
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(vectorService.getHealth).toHaveBeenCalledTimes(1)
+    expect(sessionStorage.getItem('raguard_bootstrapped')).toBeNull()
+
+    // Auth finishes -> Workspace Ready & handoff complete without duplicate vector health call
+    await act(async () => {
+      useAuthStore.setState({ status: 'AUTHENTICATED' })
+    })
+
+    await act(async () => {
+      vi.advanceTimersByTime(1)
+    })
+    await act(async () => {
+      vi.advanceTimersByTime(55)
+    })
+
+    expect(vectorService.getHealth).toHaveBeenCalledTimes(1)
+    expect(sessionStorage.getItem('raguard_bootstrapped')).toBe('true')
+
+    window.history.pushState({}, '', '/')
   })
 })

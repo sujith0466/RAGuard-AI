@@ -24,8 +24,8 @@ const containerVariants: Variants = {
   show: {
     opacity: 1,
     transition: {
-      staggerChildren: 0.1,
-      delayChildren: 0.05,
+      staggerChildren: 0.06,
+      delayChildren: 0,
     },
   },
 }
@@ -144,7 +144,7 @@ export function HeroSection() {
             transition={
               shouldReduceMotion
                 ? { duration: 0.15 }
-                : { duration: 0.7, delay: 0.2, ease: [0.16, 1, 0.3, 1] }
+                : { duration: 0.45, delay: 0.08, ease: [0.16, 1, 0.3, 1] }
             }
             className="w-full flex items-start justify-center lg:justify-end"
           >
@@ -160,7 +160,7 @@ export function HeroSection() {
           transition={
             shouldReduceMotion
               ? { duration: 0.15 }
-              : { duration: 0.6, delay: 0.45, ease: 'easeOut' }
+              : { duration: 0.4, delay: 0.18, ease: 'easeOut' }
           }
         >
           <TrustStrip />

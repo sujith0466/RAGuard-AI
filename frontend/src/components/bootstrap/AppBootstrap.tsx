@@ -1,9 +1,28 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import { useAuthStore } from '@/stores/authStore'
 import { healthService } from '@/services/api/healthService'
 import { vectorService } from '@/services/vectorService'
+import { storage, STORAGE_KEYS } from '@/utils/storage'
 import { Check } from 'lucide-react'
+
+const PUBLIC_MARKETING_EXACT = new Set([
+  '/',
+  '/about',
+  '/careers',
+  '/contact',
+  '/privacy',
+  '/terms',
+  '/security',
+])
+
+const PUBLIC_MARKETING_PREFIXES = ['/platform/', '/solutions/', '/resources/']
+
+function isPublicMarketingRoute(): boolean {
+  if (typeof window === 'undefined') return false
+  const path = window.location.pathname
+  return PUBLIC_MARKETING_EXACT.has(path) || PUBLIC_MARKETING_PREFIXES.some((prefix) => path.startsWith(prefix))
+}
 
 type StepId =
   | 'security'
@@ -31,6 +50,30 @@ const STEPS: Step[] = [
   { id: 'workspace', label: 'Workspace Ready' },
 ]
 
+function isStepEligible(
+  stepId: StepId,
+  authResolved: boolean,
+  healthReady: boolean,
+  vectorReady: boolean,
+): boolean {
+  switch (stepId) {
+    case 'security':
+      return authResolved
+    case 'knowledge':
+      return healthReady
+    case 'vector':
+      return vectorReady
+    case 'retrieval':
+      return vectorReady && healthReady
+    case 'cross_encoder':
+    case 'reliability':
+    case 'prompt_guard':
+      return healthReady
+    case 'workspace':
+      return authResolved && healthReady && vectorReady
+  }
+}
+
 export function AppBootstrap() {
   const shouldReduceMotion = useReducedMotion()
 
@@ -43,15 +86,26 @@ export function AppBootstrap() {
   })
 
   const authStatus = useAuthStore((s) => s.status)
+  const authToken = useAuthStore((s) => s.token)
+  const [skipAuthWaitOnPublic] = useState<boolean>(
+    () => isPublicMarketingRoute() && !storage.get<boolean>(STORAGE_KEYS.SESSION_HINT, false),
+  )
+  const bootstrapDispatchedRef = useRef(false)
+  const vectorCheckStartedRef = useRef(false)
 
   const [completedSteps, setCompletedSteps] = useState<Set<StepId>>(new Set())
-  const [activeStepId, setActiveStepId] = useState<StepId | null>(STEPS[0].id)
   const [allReady, setAllReady] = useState(false)
-  const [activeStepText, setActiveStepText] = useState('Initializing Enterprise AI Infrastructure')
 
   // Real signal flags
   const [healthReady, setHealthReady] = useState(false)
   const [vectorReady, setVectorReady] = useState(false)
+
+  // Derive active stage and status text from completedSteps to avoid redundant re-renders
+  const nextStep = STEPS.find((s) => !completedSteps.has(s.id))
+  const activeStepId: StepId | null = nextStep ? nextStep.id : null
+  const activeStepText = nextStep
+    ? 'Initializing Enterprise AI Infrastructure'
+    : 'Launching Workspace...'
 
   // Kick off public basic health check immediately
   useEffect(() => {
@@ -63,32 +117,30 @@ export function AppBootstrap() {
   }, [isColdStart])
 
   // Vector storage health requires an authenticated tenant session (`/api/v1/vectors/health`).
-  // Guard it so it is never called unauthenticated (which causes a predictable 401 error).
+  // Start as soon as an access token is acquired (parallel with profile/workspace resolution)
+  // and guard so it is never called unauthenticated or duplicated.
   useEffect(() => {
-    if (!isColdStart) return
+    if (!isColdStart || vectorCheckStartedRef.current) return
 
-    if (authStatus === 'AUTHENTICATED') {
+    if (authToken || authStatus === 'AUTHENTICATED') {
+      vectorCheckStartedRef.current = true
       vectorService.getHealth()
         .then(() => setVectorReady(true))
         .catch(() => setVectorReady(true)) // graceful fallback for degraded vector cluster
-    } else if (authStatus === 'UNAUTHENTICATED' || authStatus === 'ERROR') {
+    } else if (authStatus === 'UNAUTHENTICATED' || authStatus === 'ERROR' || skipAuthWaitOnPublic) {
       // Unauthenticated public visitors do not query the vector cluster; mark ready safely.
+      vectorCheckStartedRef.current = true
       setVectorReady(true)
     }
-  }, [isColdStart, authStatus])
+  }, [isColdStart, authToken, authStatus, skipAuthWaitOnPublic])
 
-  // Sequentially reveal verified infrastructure stages
+  // Sequentially reveal verified infrastructure stages as their prerequisites resolve
   useEffect(() => {
     if (!isColdStart || allReady) return
 
-    const authResolved = authStatus !== 'LOADING'
-
-    // Identify the next pending stage
-    const nextStep = STEPS.find((s) => !completedSteps.has(s.id))
+    const authResolved = authStatus !== 'LOADING' || skipAuthWaitOnPublic
 
     if (!nextStep) {
-      setActiveStepId(null)
-      setActiveStepText('Launching Workspace...')
       const t = setTimeout(() => {
         sessionStorage.setItem('raguard_bootstrapped', 'true')
         setAllReady(true)
@@ -96,55 +148,44 @@ export function AppBootstrap() {
       return () => clearTimeout(t)
     }
 
-    setActiveStepId(nextStep.id)
-
-    // Verify whether the next stage's underlying prerequisite has physically resolved
-    let isEligible = false
-    switch (nextStep.id) {
-      case 'security':
-        isEligible = authResolved
-        break
-      case 'knowledge':
-        isEligible = healthReady
-        break
-      case 'vector':
-        isEligible = vectorReady
-        break
-      case 'retrieval':
-        isEligible = vectorReady && healthReady
-        break
-      case 'cross_encoder':
-      case 'reliability':
-      case 'prompt_guard':
-        isEligible = healthReady
-        break
-      case 'workspace':
-        isEligible = authResolved && healthReady && vectorReady
-        break
+    const eligibleBatch: StepId[] = []
+    for (const step of STEPS) {
+      if (completedSteps.has(step.id)) continue
+      if (!isStepEligible(step.id, authResolved, healthReady, vectorReady)) break
+      eligibleBatch.push(step.id)
     }
 
-    if (isEligible) {
-      // Advance stages smoothly without artificial long delays.
-      // 15ms provides a responsive micro-stagger for accessibility and visual progression.
-      const delay = shouldReduceMotion || nextStep.id === 'security' ? 0 : 15
+    if (eligibleBatch.length > 0) {
       const timer = setTimeout(() => {
         setCompletedSteps((prev) => {
           const updated = new Set(prev)
-          updated.add(nextStep.id)
+          eligibleBatch.forEach((id) => updated.add(id))
           return updated
         })
-      }, delay)
+      }, 0)
       return () => clearTimeout(timer)
     }
   }, [
     isColdStart,
     allReady,
+    nextStep,
     completedSteps,
     authStatus,
+    skipAuthWaitOnPublic,
     healthReady,
     vectorReady,
     shouldReduceMotion,
   ])
+
+  // Coordinate loader exit with HeroSection entrance without waiting for exit animation completion
+  useEffect(() => {
+    if (!allReady || bootstrapDispatchedRef.current) return
+    bootstrapDispatchedRef.current = true
+    if (typeof window !== 'undefined') {
+      ;(window as any).__VERITAS_BOOTSTRAPPED__ = true
+      window.dispatchEvent(new CustomEvent('veritas:bootstrap-complete'))
+    }
+  }, [allReady])
 
   // Fallback timeout: force proceed after 6 seconds
   useEffect(() => {
@@ -164,7 +205,8 @@ export function AppBootstrap() {
   return (
     <AnimatePresence
       onExitComplete={() => {
-        if (typeof window !== 'undefined') {
+        if (typeof window !== 'undefined' && !bootstrapDispatchedRef.current) {
+          bootstrapDispatchedRef.current = true
           ;(window as any).__VERITAS_BOOTSTRAPPED__ = true
           window.dispatchEvent(new CustomEvent('veritas:bootstrap-complete'))
         }
@@ -192,7 +234,7 @@ export function AppBootstrap() {
               duration: shouldReduceMotion ? 0.1 : 0.2,
               ease: [0.16, 1, 0.3, 1],
             }}
-            className="pointer-events-auto relative flex flex-col items-start bg-card/95 backdrop-blur-md border border-border/80 shadow-2xl rounded-2xl p-5 w-full max-w-[340px] text-foreground"
+            className="pointer-events-auto relative flex flex-col items-start bg-card border border-border/80 shadow-2xl rounded-2xl p-5 w-full max-w-[340px] text-foreground"
           >
             {/* Subtle Ambient Brand Atmosphere */}
             <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,hsl(var(--primary)/0.04),transparent_70%)] rounded-2xl pointer-events-none" />
@@ -204,7 +246,7 @@ export function AppBootstrap() {
                   Veritas RAG
                 </h1>
                 <span className="flex h-2 w-2 relative">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary/75 opacity-75"></span>
+                  <span className={`${shouldReduceMotion ? 'hidden' : 'animate-ping'} absolute inline-flex h-full w-full rounded-full bg-primary/75 opacity-75`}></span>
                   <span className="relative inline-flex rounded-full h-2 w-2 bg-primary"></span>
                 </span>
               </div>
@@ -229,48 +271,38 @@ export function AppBootstrap() {
                   return (
                     <div key={step.id} className="flex items-center space-x-2.5">
                       <div className="w-4 h-4 flex-shrink-0 flex items-center justify-center">
-                        <AnimatePresence mode="wait">
-                          {isComplete ? (
-                            <motion.div
-                              key="complete"
-                              initial={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.7 }}
-                              animate={{ opacity: 1, scale: 1 }}
-                              transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
-                              className="w-3.5 h-3.5 rounded-full bg-primary/10 flex items-center justify-center"
-                            >
-                              <Check className="w-2.5 h-2.5 text-primary" strokeWidth={2.5} />
-                            </motion.div>
-                          ) : isActive ? (
-                            <motion.div
-                              key="active"
-                              initial={{ opacity: 0 }}
-                              animate={{ opacity: 1 }}
-                              className="w-1.5 h-1.5 rounded-full bg-primary/80 animate-pulse"
-                            />
-                          ) : (
-                            <div
-                              key="pending"
-                              className="w-1.5 h-1.5 rounded-full bg-border"
-                            />
-                          )}
-                        </AnimatePresence>
+                        {isComplete ? (
+                          <motion.div
+                            initial={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.7 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            transition={{ duration: shouldReduceMotion ? 0.05 : 0.15, ease: [0.16, 1, 0.3, 1] }}
+                            className="w-3.5 h-3.5 rounded-full bg-primary/10 flex items-center justify-center"
+                          >
+                            <Check className="w-2.5 h-2.5 text-primary" strokeWidth={2.5} />
+                          </motion.div>
+                        ) : isActive ? (
+                          <div
+                            className={`w-1.5 h-1.5 rounded-full bg-primary/80 ${
+                              shouldReduceMotion ? '' : 'animate-pulse'
+                            }`}
+                          />
+                        ) : (
+                          <div className="w-1.5 h-1.5 rounded-full bg-border" />
+                        )}
                       </div>
-                      <motion.span
-                        initial={{ opacity: 0.4 }}
-                        animate={{
-                          opacity: isComplete ? 1 : isActive ? 0.85 : 0.4,
-                        }}
-                        transition={{ duration: shouldReduceMotion ? 0.05 : 0.15 }}
-                        className={`text-[13px] font-medium tracking-tight transition-colors duration-150 ${
+                      <span
+                        className={`text-[13px] font-medium tracking-tight ${
+                          shouldReduceMotion ? '' : 'transition-[opacity,color] duration-150'
+                        } ${
                           isComplete
-                            ? 'text-foreground'
+                            ? 'text-foreground opacity-100'
                             : isActive
-                            ? 'text-foreground/90'
-                            : 'text-muted-foreground'
+                            ? 'text-foreground/90 opacity-85'
+                            : 'text-muted-foreground opacity-40'
                         }`}
                       >
                         {step.label}
-                      </motion.span>
+                      </span>
                     </div>
                   )
                 })}
