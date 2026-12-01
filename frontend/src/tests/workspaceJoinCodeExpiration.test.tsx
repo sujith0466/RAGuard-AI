@@ -216,11 +216,13 @@ describe('Workstream E: Active Join Code Expiration Management', () => {
       data: { workspace_id: 'ws-uuid-111', name: 'Acme Global Corp', status: 'ACTIVE' },
     } as any)
     vi.spyOn(workspaceService, 'getJoinCodeSettings').mockResolvedValue(initialSettings as any)
-    vi.spyOn(workspaceService, 'getJoinAccess').mockResolvedValue({
-      has_code: true,
+    vi.spyOn(workspaceService, 'getMyActiveJoinCode').mockResolvedValue({
+      id: 'jc-1',
+      workspace_id: 'ws-uuid-111',
+      is_active: true,
       join_code: 'VR-ACTIVE1',
-      join_link: 'http://localhost:5173/join?workspace_id=wrk_pub111abc&code=VR-ACTIVE1',
       expires_at: '2026-11-01T00:00:00Z',
+      use_count: 12,
     } as any)
 
     const regenSpy = vi.spyOn(workspaceService, 'regenerateJoinCode').mockResolvedValue({

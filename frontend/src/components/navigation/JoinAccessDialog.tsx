@@ -197,6 +197,11 @@ export function JoinAccessDialog({ open, onOpenChange }: JoinAccessDialogProps) 
               <span className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground font-mono">
                 Current Join Code
               </span>
+              {data.creator_name && (
+                <span className="text-[11px] text-muted-foreground">
+                  Issued by <strong className="text-foreground">{data.creator_name}</strong>
+                </span>
+              )}
               <div className="flex items-center gap-3">
                 <span className="text-3xl font-extrabold tracking-widest text-primary dark:text-teal-400 font-mono select-all">
                   {data.join_code}

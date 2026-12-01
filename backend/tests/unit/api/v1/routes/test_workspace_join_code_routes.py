@@ -268,3 +268,81 @@ def test_generate_join_code_invalid_role(test_app, client, verified_admin_user, 
         assert response.status_code == 400
     finally:
         test_app.dependency_overrides.clear()
+
+
+def test_get_my_active_join_code_returns_decrypted_code_for_creator(
+    test_app, client, verified_admin_user, mock_db_session, mock_join_service
+):
+    from backend.models.entities.workspace_join_code import WorkspaceJoinCode
+
+    workspace_id = uuid.uuid4()
+    now = datetime.now(UTC)
+    code_entity = WorkspaceJoinCode(
+        id=uuid.uuid4(),
+        workspace_id=workspace_id,
+        created_by_user_id=verified_admin_user.id,
+        operational_custodian_user_id=None,
+        code_hash="hmac_hash_never_exposed",
+        encrypted_code="enc_blob",
+        code_display="VR-••••9M",
+        is_enabled=True,
+        is_deleted=False,
+        expires_at=now,
+        use_count=3,
+        created_at=now,
+        updated_at=now,
+    )
+    mock_join_service.get_creator_join_code = AsyncMock(return_value=(code_entity, "VR-8TKP9M"))
+
+    test_app.dependency_overrides[get_current_user] = lambda: verified_admin_user
+    test_app.dependency_overrides[get_db] = lambda: mock_db_session
+    test_app.dependency_overrides[get_join_code_service] = lambda: mock_join_service
+
+    try:
+        response = client.get(f"/api/v1/workspaces/{workspace_id}/join-codes/mine")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["success"] is True
+        assert body["join_code"] == "VR-8TKP9M"
+        assert body["data"]["join_code"] == "VR-8TKP9M"
+        assert body["data"]["is_active"] is True
+        assert "code_hash" not in body["data"]
+        assert "encrypted_code" not in body["data"]
+    finally:
+        test_app.dependency_overrides.clear()
+
+
+def test_get_my_active_join_code_rejects_unverified_and_unauthorized(
+    test_app, client, unverified_user, verified_admin_user, mock_db_session, mock_join_service
+):
+    workspace_id = uuid.uuid4()
+    test_app.dependency_overrides[get_current_user] = lambda: unverified_user
+    test_app.dependency_overrides[get_db] = lambda: mock_db_session
+    test_app.dependency_overrides[get_join_code_service] = lambda: mock_join_service
+    try:
+        res_unverified = client.get(f"/api/v1/workspaces/{workspace_id}/join-codes/mine")
+        assert res_unverified.status_code == 403
+    finally:
+        test_app.dependency_overrides.clear()
+
+    mock_join_service.get_creator_join_code = AsyncMock(
+        side_effect=WorkspaceUnauthorizedError("Only workspace OWNER or ADMIN can access join codes.")
+    )
+    test_app.dependency_overrides[get_current_user] = lambda: verified_admin_user
+    test_app.dependency_overrides[get_db] = lambda: mock_db_session
+    test_app.dependency_overrides[get_join_code_service] = lambda: mock_join_service
+    try:
+        res_forbidden = client.get(f"/api/v1/workspaces/{workspace_id}/join-codes/mine")
+        assert res_forbidden.status_code == 403
+    finally:
+        test_app.dependency_overrides.clear()
+
+    mock_join_service.get_creator_join_code = AsyncMock(return_value=(None, None))
+    test_app.dependency_overrides[get_current_user] = lambda: verified_admin_user
+    test_app.dependency_overrides[get_db] = lambda: mock_db_session
+    test_app.dependency_overrides[get_join_code_service] = lambda: mock_join_service
+    try:
+        res_missing = client.get(f"/api/v1/workspaces/{workspace_id}/join-codes/mine")
+        assert res_missing.status_code == 404
+    finally:
+        test_app.dependency_overrides.clear()

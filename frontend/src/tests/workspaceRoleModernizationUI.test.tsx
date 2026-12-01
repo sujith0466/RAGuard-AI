@@ -445,9 +445,13 @@ describe('WP-9: Workspace Role & UI Dropdown Modernization', () => {
     }
 
     vi.spyOn(workspaceService, 'getJoinCodeSettings').mockResolvedValue(mockJoinCodeSettings as any)
-    vi.spyOn(workspaceService, 'getJoinAccess').mockResolvedValue({
+    vi.spyOn(workspaceService, 'getMyActiveJoinCode').mockResolvedValue({
+      id: 'jc-99',
+      workspace_id: 'ws-uuid-111',
       join_code: 'VR-TEST99',
-      has_active_code: true,
+      is_active: true,
+      expires_at: '2026-12-01T00:00:00Z',
+      use_count: 3,
     } as any)
     vi.spyOn(workspaceSettingsService, 'getSettings').mockResolvedValue({
       settings: { general: { retention_days: 90, default_language: 'en' } },

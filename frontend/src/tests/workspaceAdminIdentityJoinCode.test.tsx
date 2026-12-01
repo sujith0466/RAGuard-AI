@@ -100,16 +100,23 @@ describe('Workspace Admin Identity & Join Code Management UI (WS-A9)', () => {
     vi.spyOn(workspaceSettingsService, 'getSettings').mockResolvedValue(mockSettingsResponse)
     vi.spyOn(workspaceService, 'getCurrentWorkspace').mockResolvedValue(mockCurrentWsResponse as any)
     vi.spyOn(workspaceService, 'getJoinCodeSettings').mockResolvedValue(mockJoinCodeSettingsActive as any)
+    vi.spyOn(workspaceService, 'getMyActiveJoinCode').mockResolvedValue({
+      id: 'jc-uuid-1',
+      workspace_id: 'ws-uuid-999',
+      expires_at: '2026-11-01T00:00:00Z',
+      is_active: true,
+      code_display: 'VR-••••E1',
+      join_code: 'VR-ACTIVE1',
+      use_count: 12,
+    } as any)
     vi.spyOn(workspaceService, 'getJoinAccess').mockResolvedValue({
       success: true,
+      status: 'ADMIN_MANAGEMENT_REQUIRED',
       workspace_id: 'ws-uuid-999',
       public_id: 'wrk_pub999xyz',
       workspace_name: 'Acme Research Corp',
-      has_active_code: true,
-      join_code: 'VR-ACTIVE1',
-      join_link: 'http://localhost/workspaces/join?workspace_id=wrk_pub999xyz&join_code=VR-ACTIVE1',
-      expires_at: '2026-11-01T00:00:00Z',
-      default_role: 'MEMBER',
+      join_code: null,
+      join_link: null,
     } as any)
   })
 
@@ -353,5 +360,40 @@ describe('Workspace Admin Identity & Join Code Management UI (WS-A9)', () => {
     expect(screen.queryByRole('button', { name: /Generate Join Code/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Regenerate Code/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Save Join Code Settings/i })).not.toBeInTheDocument()
+  })
+
+  it('persists active Admin/Owner join code across hard reload and logout/login cycles', async () => {
+    const { unmount } = render(
+      <MemoryRouter>
+        <WorkspaceSettings />
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByText('VR-ACTIVE1')).toBeInTheDocument()
+    expect(workspaceService.getMyActiveJoinCode).toHaveBeenCalledWith('ws-uuid-999')
+
+    // Simulate logout -> login -> reopen workspace settings
+    unmount()
+    useAuthStore.setState({ user: null, status: 'UNAUTHENTICATED', token: null })
+    useAuthStore.setState({
+      user: {
+        id: 'usr-1',
+        email: 'owner@acme.org',
+        role: 'OWNER' as any,
+        workspace_id: 'ws-uuid-999',
+        tenant_id: 'ws-uuid-999',
+        workspace_name: 'Acme Research Corp',
+      } as any,
+      status: 'AUTHENTICATED',
+      token: 'fresh-jwt-token',
+    })
+
+    render(
+      <MemoryRouter>
+        <WorkspaceSettings />
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByText('VR-ACTIVE1')).toBeInTheDocument()
   })
 })

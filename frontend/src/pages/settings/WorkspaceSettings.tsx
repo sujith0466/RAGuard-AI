@@ -251,29 +251,31 @@ export function WorkspaceSettings() {
         expires_in_days: expDaysStr,
       })
 
-      // FIX-01: Load active join credentials on initial mount / refresh / login if active code exists
-      if (data.has_code && !preserveExistingEphemeral) {
+      // Persist active Admin/Owner join credentials across reloads and sessions
+      if (data.has_code && data.enabled && !preserveExistingEphemeral) {
         try {
-          const accessRes = await workspaceService.getJoinAccess(workspaceId)
-          const accessData = (accessRes as any)?.data || accessRes
-          if (accessData?.join_code && accessData.has_active_code !== false) {
-            const wsIdentifier = accessData.public_id || publicId || slug || currentWorkspace?.public_id || currentWorkspace?.slug || workspaceId || ''
-            const fullLink = accessData.join_link && accessData.join_link.startsWith('http')
-              ? accessData.join_link
-              : buildWorkspaceJoinLink(wsIdentifier, accessData.join_code)
+          const myCodeRes = await workspaceService.getMyActiveJoinCode(workspaceId)
+          const myCode = (myCodeRes as any)?.data || myCodeRes
+          if (myCode?.join_code && myCode.is_active !== false) {
+            const wsIdentifier = publicId || slug || currentWorkspace?.public_id || currentWorkspace?.slug || workspaceId || ''
+            const fullLink = buildWorkspaceJoinLink(wsIdentifier, myCode.join_code)
             setEphemeralCredentials({
-              join_code: accessData.join_code,
+              join_code: myCode.join_code,
               join_link: fullLink,
-              expires_at: accessData.expires_at,
-              default_role: accessData.default_role || data.default_role || 'MEMBER',
+              expires_at: myCode.expires_at,
+              default_role: data.default_role || 'MEMBER',
             })
           } else {
             setEphemeralCredentials(null)
           }
-        } catch (accessErr) {
-          console.warn('Failed to load active join access credentials', accessErr)
+        } catch (accessErr: any) {
+          if (accessErr?.response?.status === 404 || accessErr?.status === 404) {
+            setEphemeralCredentials(null)
+          } else {
+            console.warn('Failed to load active join code credentials', accessErr)
+          }
         }
-      } else if (!data.has_code) {
+      } else if (!data.has_code || !data.enabled) {
         setEphemeralCredentials(null)
       }
     } catch (err: any) {
@@ -381,7 +383,9 @@ export function WorkspaceSettings() {
       setIsRegenerateModalOpen(false)
       toast({
         title: isRegen ? 'Join Code Regenerated' : 'Join Code Generated',
-        message: 'A new Join Code was generated. Store it safely now; it will only be revealed once.',
+        message: isRegen
+          ? 'A new Join Code was generated and the previous code was invalidated.'
+          : 'A new Join Code was generated and saved for your workspace.',
         type: 'success',
       })
       await loadJoinCodeSettings(true)

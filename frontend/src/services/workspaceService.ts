@@ -255,6 +255,21 @@ class WorkspaceService {
   }
 
   /**
+   * Get active join code for current Admin/Owner (persisted across reloads/sessions)
+   */
+  async getMyActiveJoinCode(workspaceId: string): Promise<{
+    id: string;
+    workspace_id: string;
+    expires_at: string;
+    is_active: boolean;
+    code_display?: string | null;
+    join_code?: string | null;
+    use_count: number;
+  }> {
+    return get(`/api/v1/workspaces/${workspaceId}/join-codes/mine`);
+  }
+
+  /**
    * Get active join code and canonical join link for current workspace member (V1.7 Plural Route)
    */
   async getJoinAccess(workspaceId: string): Promise<WorkspaceJoinAccessResponse> {

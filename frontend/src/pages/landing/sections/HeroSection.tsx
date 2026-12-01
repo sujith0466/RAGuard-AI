@@ -1,11 +1,8 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight, Sparkles } from 'lucide-react'
+import { Sparkles } from 'lucide-react'
 import { motion, useReducedMotion } from 'framer-motion'
 import { HeroPipeline } from '../components/HeroPipeline'
 import { TrustStrip } from './TrustStrip'
-import { useNavigate } from 'react-router-dom'
-import { useAuthStore } from '@/stores/authStore'
-import { MagneticButton } from '@/components/motion/MagneticButton'
 import { AnimatedUnderline } from '@/components/motion/AnimatedUnderline'
 
 import type { Variants } from 'framer-motion'
@@ -51,8 +48,6 @@ const reducedItemVariants: Variants = {
 }
 
 export function HeroSection() {
-  const navigate = useNavigate()
-  const isAuthenticated = useAuthStore((s) => s.status === 'AUTHENTICATED')
   const shouldReduceMotion = useReducedMotion()
 
   const [isReady, setIsReady] = useState<boolean>(() => isBootstrapped())
@@ -76,10 +71,6 @@ export function HeroSection() {
       clearTimeout(timer)
     }
   }, [isReady])
-
-  const handleLaunch = () => {
-    navigate(isAuthenticated ? '/dashboard' : '/auth/login')
-  }
 
   return (
     <section className="relative pt-28 pb-16 lg:pt-40 lg:pb-24 overflow-hidden">
@@ -127,26 +118,6 @@ export function HeroSection() {
                 LLM applications. Ground your models in private knowledge with confidence.
               </p>
             </motion.div>
-
-            {/* CTAs */}
-            <motion.div variants={shouldReduceMotion ? reducedItemVariants : itemVariants} className="flex flex-col sm:flex-row items-start gap-3 w-full pt-1">
-              <MagneticButton
-                variant="primary"
-                onClick={handleLaunch}
-                className="w-full sm:w-auto text-base h-12 px-7 rounded-xl shadow-lg shadow-primary/20"
-              >
-                Launch Workspace
-                <ArrowRight className="w-4 h-4 ml-2" />
-              </MagneticButton>
-
-              <MagneticButton
-                variant="outline"
-                className="w-full sm:w-auto text-base h-12 px-7 rounded-xl"
-              >
-                Request Enterprise Demo
-              </MagneticButton>
-            </motion.div>
-
 
             {/* Social proof numbers */}
             <motion.div

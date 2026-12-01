@@ -37,16 +37,19 @@ describe('Landing Page Entrance & Scroll Animation Integration', () => {
       )
     })
 
-    // Content is rendered
+    // Content is rendered without the two removed hero CTA buttons
     expect(screen.getByText('Trusted AI Infrastructure for Enterprise RAG')).toBeInTheDocument()
-    expect(screen.getByText('Launch Workspace')).toBeInTheDocument()
+    expect(screen.queryByText('Launch Workspace')).not.toBeInTheDocument()
+    expect(screen.queryByText('Request Enterprise Demo')).not.toBeInTheDocument()
 
     // Dispatch the custom bootstrap completion event
     await act(async () => {
       window.dispatchEvent(new CustomEvent('veritas:bootstrap-complete'))
     })
 
-    expect(screen.getByText('Launch Workspace')).toBeInTheDocument()
+    expect(screen.getByText('10k+')).toBeInTheDocument()
+    expect(screen.queryByText('Launch Workspace')).not.toBeInTheDocument()
+    expect(screen.queryByText('Request Enterprise Demo')).not.toBeInTheDocument()
   })
 
   it('HeroSection activates immediately on warm visit if session is already bootstrapped', async () => {
@@ -61,7 +64,9 @@ describe('Landing Page Entrance & Scroll Animation Integration', () => {
     })
 
     expect(screen.getByText('Trusted AI Infrastructure for Enterprise RAG')).toBeInTheDocument()
-    expect(screen.getByText('Launch Workspace')).toBeInTheDocument()
+    expect(screen.getByText('10k+')).toBeInTheDocument()
+    expect(screen.queryByText('Launch Workspace')).not.toBeInTheDocument()
+    expect(screen.queryByText('Request Enterprise Demo')).not.toBeInTheDocument()
   })
 
   it('HeroSection safety fallback timer activates hero if event is not dispatched', async () => {
@@ -78,7 +83,9 @@ describe('Landing Page Entrance & Scroll Animation Integration', () => {
       vi.advanceTimersByTime(7000)
     })
 
-    expect(screen.getByText('Launch Workspace')).toBeInTheDocument()
+    expect(screen.getByText('10k+')).toBeInTheDocument()
+    expect(screen.queryByText('Launch Workspace')).not.toBeInTheDocument()
+    expect(screen.queryByText('Request Enterprise Demo')).not.toBeInTheDocument()
   })
 
   it('SecurityCompliance renders standardized heading and all 7 security badges in Stagger', async () => {

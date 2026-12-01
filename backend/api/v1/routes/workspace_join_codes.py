@@ -26,6 +26,7 @@ from backend.core.dependencies.database import (
     get_db,
     get_join_code_service,
 )
+from backend.core.permissions.rbac import Role
 from backend.services.workspace.join_code_service import JoinCodeService
 from backend.services.workspace.management_service import (
     WorkspaceNotFoundError,
@@ -176,7 +177,7 @@ async def rotate_my_join_code(
 @workspace_join_codes_router.get(
     "/mine",
     response_model=WorkspaceJoinCodeResponse,
-    summary="Get my active join code settings (masked preview)",
+    summary="Get my active join code",
 )
 @workspace_join_codes_router.get(
     "/me",
@@ -189,22 +190,46 @@ async def get_my_active_join_code(
     session: AsyncSession = Depends(get_db),
     service: JoinCodeService = Depends(get_join_code_service),
 ) -> WorkspaceJoinCodeResponse:
-    """Retrieves the caller's currently active creator-scoped join code with masked preview under single-reveal policy."""
+    """Retrieves the caller's currently active creator-scoped join code for authorized OWNER/ADMIN."""
+    if not current_user.is_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Email verification required to retrieve join code.",
+        )
+    user_role = Role.from_str(str(current_user.role))
+    if current_user.demo_simulated and user_role not in (Role.ADMIN, Role.PLATFORM_ADMIN, Role.OWNER):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only workspace OWNER or ADMIN can retrieve creator join codes.",
+        )
     try:
-        code, _ = await service.get_creator_join_code(
+        is_platform_admin = user_role == Role.PLATFORM_ADMIN
+        code, plaintext = await service.get_creator_join_code(
             session=session,
             workspace_id=workspace_id,
             user_id=current_user.user_id,
+            is_platform_admin=is_platform_admin,
         )
         if not code:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No active join code found.")
 
-        # Single-reveal invariant: GET endpoints never return plaintext
         return WorkspaceJoinCodeResponse(
             success=True,
             message="Active join code retrieved successfully.",
-            data=WorkspaceJoinCodeData.model_validate(code),
-            join_code=None,
+            data=WorkspaceJoinCodeData(
+                id=code.id,
+                workspace_id=code.workspace_id,
+                created_by_user_id=code.created_by_user_id,
+                operational_custodian_user_id=code.operational_custodian_user_id,
+                expires_at=code.expires_at,
+                is_active=bool(code.is_enabled and not code.is_deleted),
+                code_display=code.code_display,
+                join_code=plaintext,
+                use_count=code.use_count,
+                created_at=code.created_at,
+                updated_at=code.updated_at,
+            ),
+            join_code=plaintext,
         )
     except WorkspaceNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))

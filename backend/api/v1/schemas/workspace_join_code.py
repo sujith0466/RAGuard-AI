@@ -31,6 +31,7 @@ class WorkspaceJoinCodeData(BaseModel):
     expires_at: datetime.datetime
     is_active: bool
     code_display: str | None = None
+    join_code: str | None = None
     use_count: int = 0
     created_at: datetime.datetime
     updated_at: datetime.datetime
