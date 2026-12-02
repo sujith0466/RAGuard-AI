@@ -5,8 +5,11 @@ sentence-transformers or ONNX runtime with top-n slicing (`ADR-002`).
 """
 
 import asyncio
+import atexit
+from concurrent.futures import ThreadPoolExecutor
 import threading
 from typing import Any
+import weakref
 
 from structlog import get_logger
 
@@ -18,6 +21,8 @@ logger = get_logger(__name__)
 
 # Maintained for backward compatibility with external inspection
 ST_AVAILABLE = True
+_RERANKER_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="reranker")
+atexit.register(_RERANKER_EXECUTOR.shutdown, wait=False)
 
 
 class LocalCrossEncoderProvider(BaseRerankerProvider):
@@ -27,14 +32,24 @@ class LocalCrossEncoderProvider(BaseRerankerProvider):
         self,
         model_name: str = "BAAI/bge-reranker-large",
         model: Any | None = None,
+        timeout_seconds: float = 15.0,
     ) -> None:
         self.model_name = model_name
         self._model = model
+        self.timeout_seconds = timeout_seconds
         self._lock = threading.Lock()
-        # Bounded concurrency: allows up to 4 concurrent model.predict() executions.
-        # This prevents CPU thrashing/OOMs while dramatically improving P99 queuing latency
-        # over a strict Lock(1) under heavy concurrent load.
+        # Bounded concurrency: allows up to 4 concurrent model.predict() executions
+        # gated on the event loop before entering the dedicated ThreadPoolExecutor(4).
         self._inference_lock = threading.Semaphore(4)
+        self._async_semaphores: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = weakref.WeakKeyDictionary()
+
+    def _get_async_semaphore(self) -> asyncio.Semaphore:
+        loop = asyncio.get_running_loop()
+        sem = self._async_semaphores.get(loop)
+        if sem is None:
+            sem = asyncio.Semaphore(4)
+            self._async_semaphores[loop] = sem
+        return sem
 
     def _get_model(self) -> Any:
         if self._model is not None:
@@ -78,20 +93,29 @@ class LocalCrossEncoderProvider(BaseRerankerProvider):
             return []
 
         if len(candidates) <= 1:
-            candidates[0].raw_rerank_score = candidates[0].rrf_score
+            candidates[0].raw_rerank_score = None
             candidates[0].final_rank = 1
             return candidates[:top_k]
 
         texts = [c.content for c in candidates]
         try:
             loop = asyncio.get_running_loop()
-            scores = await loop.run_in_executor(None, self._predict_sync, query, texts)
+            async with self._get_async_semaphore():
+                scores = await asyncio.wait_for(
+                    loop.run_in_executor(_RERANKER_EXECUTOR, self._predict_sync, query, texts),
+                    timeout=self.timeout_seconds,
+                )
+        except TimeoutError as exc:
+            logger.error("Local cross-encoder inference timed out", timeout_seconds=self.timeout_seconds)
+            raise RerankerTimeoutError(
+                "Local cross-encoder inference timed out (`RET_003`)."
+            ) from exc
         except Exception as exc:
             logger.error("Local cross-encoder inference failed", error=str(exc))
             if isinstance(exc, RerankerTimeoutError):
                 raise
             raise RerankerTimeoutError(
-                f"Local cross-encoder inference failed or timed out: {exc}"
+                "Local cross-encoder inference failed (`RET_003`)."
             ) from exc
 
         scored_candidates: list[tuple[RankedEvidenceDTO, float]] = []

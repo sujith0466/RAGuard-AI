@@ -159,6 +159,7 @@ def reconcile_superseded_vectors_task(self: Any, tenant_id: str | None = None) -
         async with session_factory() as session:
             service = VectorStorageService(session=session)
             reconciled = await service.reconcile_superseded_vectors(tenant_id=tenant_id)
+            await session.commit()
             return {"tenant_id": tenant_id, "reconciled_ops": reconciled, "status": "COMPLETED"}
 
     return asyncio.run(_run())

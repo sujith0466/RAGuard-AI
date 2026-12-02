@@ -5,7 +5,8 @@ Declares standard contracts for indexing chunk terms and executing sparse keywor
 """
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from backend.modules.retrieval.schemas.retrieval_dto import CandidatePointDTO
 
@@ -31,7 +32,12 @@ class BaseSparseSearchProvider(ABC):
 
     @abstractmethod
     async def search_keywords(
-        self, tenant_id: str, query: str, limit: int = 50
+        self,
+        tenant_id: str,
+        query: str,
+        limit: int = 50,
+        document_ids: set[UUID] | None = None,
+        filters: dict[str, Any] | None = None,
     ) -> list[CandidatePointDTO]:
         """Execute sparse keyword matching (`BM25`) against the tenant index.
 

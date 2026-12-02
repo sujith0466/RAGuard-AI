@@ -44,6 +44,9 @@ class ReliableCandidateDTO(BaseModel):
     score: float = Field(
         default=0.0, description="Final score (rerank or sparse fallback score)"
     )
+    normalized_relevance_score: float | None = Field(
+        default=None, description="Calibrated relevance score bounded in [0, 1]"
+    )
     rank: int = Field(default=1, ge=1, description="Final rank position")
     source: str = Field(
         default="hybrid",

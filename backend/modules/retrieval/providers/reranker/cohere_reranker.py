@@ -28,6 +28,8 @@ except ImportError:
 class CohereRerankerProvider(BaseRerankerProvider):
     """Cohere cross-encoder reranker wrapper (`rerank-english-v3.0`)."""
 
+    score_is_logit: bool = False
+
     def __init__(
         self,
         api_key: str | None = None,
@@ -48,7 +50,7 @@ class CohereRerankerProvider(BaseRerankerProvider):
 
         # If <= 1 candidate, just re-index rank and return directly without making API call
         if len(candidates) <= 1:
-            candidates[0].raw_rerank_score = candidates[0].rrf_score
+            candidates[0].raw_rerank_score = None
             candidates[0].final_rank = 1
             return candidates[:top_k]
 

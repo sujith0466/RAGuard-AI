@@ -35,6 +35,12 @@ def remove_archived_document_vectors_job(self, document_id: str, tenant_id: str)
                     document_id=document_id,
                     tenant_id=tenant_id
                 )
+                await session.commit()
+                try:
+                    from backend.modules.retrieval.api.dependencies import get_sparse_index_manager
+                    await get_sparse_index_manager().invalidate_index(tenant_id)
+                except Exception as bm25_exc:
+                    log.warning("Failed to invalidate BM25 index after archive cleanup", error=str(bm25_exc))
                 log.info("Finished archive vector cleanup job", deleted_count=deleted_count)
                 return {"status": "success", "deleted_ops": deleted_count}
             except Exception as e:

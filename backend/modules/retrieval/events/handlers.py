@@ -16,19 +16,14 @@ async def handle_document_changed(event: BaseEvent) -> None:
         logger.warning("No tenant_id in event; cannot invalidate BM25 index", event_type=event.event_type)
         return
 
-    from backend.modules.retrieval.api.dependencies import _bm25_provider
-    from backend.modules.retrieval.services.bm25_manager import SparseIndexManager
-    manager = SparseIndexManager(sparse_provider=_bm25_provider)
+    from backend.modules.retrieval.api.dependencies import get_sparse_index_manager
+    manager = get_sparse_index_manager()
     await manager.invalidate_index(tenant_id)
     logger.info("Invalidated BM25 index due to document change event", tenant_id=tenant_id, event_type=event.event_type)
 
 def register_retrieval_event_handlers() -> None:
     """Register event handlers for the retrieval domain idempotently."""
     dispatcher = get_dispatcher()
-    existing_indexed = dispatcher._handlers.get(EventType.VECTORS_INDEXED, [])
-    if handle_document_changed not in existing_indexed:
-        dispatcher.subscribe(EventType.VECTORS_INDEXED, handle_document_changed)
-
     existing_deleted = dispatcher._handlers.get(EventType.DOCUMENT_DELETED, [])
     if handle_document_changed not in existing_deleted:
         dispatcher.subscribe(EventType.DOCUMENT_DELETED, handle_document_changed)

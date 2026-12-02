@@ -103,10 +103,12 @@ class OpenAIEmbeddingProvider(BaseEmbeddingProvider):
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
         }
-        payload = {
+        payload: dict[str, object] = {
             "input": texts,
             "model": self._model,
         }
+        if self._model.startswith("text-embedding-3-"):
+            payload["dimensions"] = self.dimension
 
         client = await self._get_client()
         should_close = self._http_client is None

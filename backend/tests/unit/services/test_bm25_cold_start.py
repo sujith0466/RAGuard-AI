@@ -46,11 +46,18 @@ async def test_bm25_cold_start_auto_recovery():
     mock_reranker = MagicMock()
     mock_reranker.rerank = AsyncMock(side_effect=lambda query, candidates, top_k: candidates[:top_k])
 
+    mock_ret_repo = MagicMock()
+    mock_ret_repo.validate_active_candidates = AsyncMock(
+        return_value={(chunk1.id, chunk1.document_id, chunk1.document_version_id)}
+    )
+    mock_ret_repo.log_query_execution = AsyncMock()
+
     orchestrator = RetrievalOrchestrator(
         embedding_provider=mock_embedding,
         vector_provider=mock_vector,
         sparse_provider=provider,
         reranker_provider=mock_reranker,
+        repository=mock_ret_repo,
         index_manager=manager,
     )
 
@@ -107,11 +114,16 @@ async def test_empty_tenant_zero_documents():
     mock_reranker = MagicMock()
     mock_reranker.rerank = AsyncMock(return_value=[])
 
+    mock_repo = MagicMock()
+    mock_repo.validate_active_candidates = AsyncMock(return_value=set())
+    mock_repo.log_query_execution = AsyncMock()
+
     orchestrator = RetrievalOrchestrator(
         embedding_provider=mock_embedding,
         vector_provider=mock_vector,
         sparse_provider=provider,
         reranker_provider=mock_reranker,
+        repository=mock_repo,
         index_manager=manager,
     )
 
@@ -220,11 +232,16 @@ async def test_db_failure_graceful_fallback():
     mock_reranker = MagicMock()
     mock_reranker.rerank = AsyncMock(return_value=[])
 
+    mock_repo = MagicMock()
+    mock_repo.validate_active_candidates = AsyncMock(return_value=set())
+    mock_repo.log_query_execution = AsyncMock()
+
     orchestrator = RetrievalOrchestrator(
         embedding_provider=mock_embedding,
         vector_provider=mock_vector,
         sparse_provider=provider,
         reranker_provider=mock_reranker,
+        repository=mock_repo,
         index_manager=manager,
     )
 

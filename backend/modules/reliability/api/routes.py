@@ -5,9 +5,16 @@ and admin force-reset, and tenant SLA summaries.
 """
 
 from typing import Any
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
+
+from backend.core.dependencies.auth import UserContext, require_role
+from backend.core.dependencies.database import get_db
+from backend.core.dependencies.workspace import require_workspace_admin_or_owner
+from backend.core.permissions.rbac import Role
 
 from backend.modules.reliability.api.dependencies import (
     get_reliability_gateway,
@@ -51,6 +58,31 @@ async def execute_reliable_search_endpoint(
     )
 
 
+async def _authorize_circuit_breaker_access(
+    target: str,
+    tenant_id: str,
+    current_user: UserContext,
+    gateway: ReliabilityGateway,
+    db: AsyncSession,
+) -> None:
+    user_role = Role.from_str(current_user.role) if isinstance(current_user.role, str) else current_user.role
+    if gateway.circuit_breaker.is_system_target(tenant_id, target):
+        if user_role != Role.PLATFORM_ADMIN:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Platform administrator privileges required for global system circuit breakers.",
+            )
+        return
+
+    if user_role != Role.PLATFORM_ADMIN:
+        try:
+            ws_uuid = UUID(str(tenant_id))
+        except ValueError:
+            ws_uuid = None
+        if ws_uuid is not None:
+            await require_workspace_admin_or_owner(ws_uuid, current_user, db)
+
+
 @router.get(
     "/circuit-breakers/{target}",
     response_model=CircuitBreakerStateDTO,
@@ -60,9 +92,12 @@ async def execute_reliable_search_endpoint(
 async def get_circuit_breaker_state_endpoint(
     target: str,
     tenant_id: str = Depends(resolve_tenant),
+    current_user: UserContext = Depends(require_role(Role.ADMIN)),
     gateway: ReliabilityGateway = Depends(get_reliability_gateway),
+    db: AsyncSession = Depends(get_db),
 ) -> CircuitBreakerStateDTO:
     """Retrieve circuit state, failure counters, and cooldown TTL."""
+    await _authorize_circuit_breaker_access(target, tenant_id, current_user, gateway, db)
     return await gateway.get_circuit_breaker_state(tenant_id=tenant_id, target=target)
 
 
@@ -74,9 +109,12 @@ async def get_circuit_breaker_state_endpoint(
 async def force_reset_circuit_breaker_endpoint(
     target: str,
     tenant_id: str = Depends(resolve_tenant),
+    current_user: UserContext = Depends(require_role(Role.ADMIN)),
     gateway: ReliabilityGateway = Depends(get_reliability_gateway),
+    db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """Force reset circuit state and clear failure windows."""
+    await _authorize_circuit_breaker_access(target, tenant_id, current_user, gateway, db)
     success = await gateway.force_reset_circuit_breaker(
         tenant_id=tenant_id, target=target
     )

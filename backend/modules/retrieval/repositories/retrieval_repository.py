@@ -71,14 +71,17 @@ class RetrievalRepository(BaseRepository[RetrievalQueryLog]):
             return set()
         from backend.document.models.document import Document
         from backend.document.models.status import DocumentStatus
+        from backend.models.entities.folder import Folder
 
         stmt = (
             select(Document.id)
+            .outerjoin(Folder, Document.folder_id == Folder.id)
             .where(
                 Document.id.in_(document_ids),
                 Document.tenant_id == str(tenant_id),
                 Document.is_deleted.is_(False),
                 Document.status == DocumentStatus.READY.value,
+                Document.folder_id.is_(None) | Folder.is_deleted.is_(False),
             )
         )
         if self.session is not None:
@@ -108,6 +111,7 @@ class RetrievalRepository(BaseRepository[RetrievalQueryLog]):
 
         from backend.document.models.document import Document, DocumentVersion
         from backend.document.models.status import DocumentStatus
+        from backend.models.entities.folder import Folder
         from backend.modules.chunking.models.chunk import DocumentChunk
 
         chunk_ids = {t[0] for t in candidate_tuples}
@@ -119,11 +123,14 @@ class RetrievalRepository(BaseRepository[RetrievalQueryLog]):
             )
             .join(Document, DocumentChunk.document_id == Document.id)
             .join(DocumentVersion, DocumentChunk.document_version_id == DocumentVersion.id)
+            .outerjoin(Folder, Document.folder_id == Folder.id)
             .where(
                 DocumentChunk.id.in_(chunk_ids),
+                DocumentChunk.is_deleted.is_(False),
                 Document.tenant_id == str(tenant_id),
                 Document.is_deleted.is_(False),
                 Document.status == DocumentStatus.READY.value,
+                Document.folder_id.is_(None) | Folder.is_deleted.is_(False),
                 DocumentVersion.is_deleted.is_(False),
                 DocumentVersion.is_active_vector.is_(True),
                 Document.latest_version_id == DocumentVersion.id,

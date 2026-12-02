@@ -236,7 +236,7 @@ services:
       start_interval: 1s
 
   qdrant:
-    image: qdrant/qdrant:v1.7.4
+    image: qdrant/qdrant:v1.8.4
     volumes:
       - qdrant_data:/qdrant/storage
     ports:

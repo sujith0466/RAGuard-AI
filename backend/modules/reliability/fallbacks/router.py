@@ -66,7 +66,7 @@ class FallbackRouter:
             )
             raise FallbackProviderUnavailableError(
                 tenant_id=tenant_id,
-                reason=f"Sparse BM25 index uninitialized (`RET_002`): {exc}",
+                reason="Sparse BM25 index uninitialized (`RET_002`).",
             ) from exc
         except Exception as exc:
             logger.error(
@@ -75,23 +75,31 @@ class FallbackRouter:
                 exc_info=True,
             )
             raise FallbackProviderUnavailableError(
-                tenant_id=tenant_id, reason=f"Sparse BM25 execution failure: {exc}"
+                tenant_id=tenant_id, reason="Sparse BM25 fallback execution failed."
             ) from exc
 
-        if raw_candidates and self.repository is not None:
-            try:
-                tuples = {
-                    (c.chunk_id, c.document_id, c.document_version_id)
-                    for c in raw_candidates
-                }
-                valid_set = await self.repository.validate_active_candidates(tuples, tenant_id)
-                raw_candidates = [
-                    c for c in raw_candidates
-                    if (c.chunk_id, c.document_id, c.document_version_id) in valid_set
-                ]
-            except Exception as val_exc:
-                logger.error("Fallback active-document validation failed; failing closed", error=str(val_exc))
+        if raw_candidates:
+            if self.repository is None:
+                logger.error("Fallback active-document validation repository missing; failing closed", tenant_id=tenant_id)
                 raw_candidates = []
+            else:
+                try:
+                    tuples = {
+                        (c.chunk_id, c.document_id, c.document_version_id)
+                        for c in raw_candidates
+                        if getattr(c, "chunk_id", None) and getattr(c, "document_id", None) and getattr(c, "document_version_id", None)
+                    }
+                    if not tuples:
+                        raw_candidates = []
+                    else:
+                        valid_set = await self.repository.validate_active_candidates(tuples, tenant_id)
+                        raw_candidates = [
+                            c for c in raw_candidates
+                            if (c.chunk_id, c.document_id, c.document_version_id) in valid_set
+                        ]
+                except Exception as val_exc:
+                    logger.error("Fallback active-document validation failed; failing closed", error=str(val_exc))
+                    raw_candidates = []
 
         candidates = [
             ReliableCandidateDTO(

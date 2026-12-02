@@ -373,6 +373,13 @@ async def handle_vector_sync_completed(event) -> None:
             await session.commit()
             logger.info("Document is now READY for RAG with active version", document_id=str(doc.id), version_id=str(doc.latest_version_id))
 
+            # P3-N04: Invalidate BM25 strictly AFTER READY + active_version commit
+            try:
+                from backend.modules.retrieval.api.dependencies import get_sparse_index_manager
+                await get_sparse_index_manager().invalidate_index(doc.tenant_id)
+            except Exception as bm25_err:
+                logger.warning("Post-promotion BM25 invalidation failed", tenant_id=doc.tenant_id, error=str(bm25_err))
+
             # Milestone 4 (AUD-007): Purge superseded vector points strictly AFTER active version promotion commits.
             try:
                 from backend.modules.vector.services.vector_service import VectorStorageService

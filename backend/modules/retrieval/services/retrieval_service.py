@@ -96,60 +96,26 @@ class RetrievalOrchestrator:
             # Enforce authenticated tenant_id after copying user filters
             filter_conditions["tenant_id"] = str(tenant_id)
 
-            # Bounded retrieval over-fetch caps: max 2 calls, max 200 candidates, 2.0s timeout
+            # Bounded retrieval cap: single call, max 200 candidates, 2.0s timeout (OPT-1)
             DENSE_STAGE_TIMEOUT_SEC = 2.0
-            MAX_SEARCH_CALLS = 2
             MAX_CANDIDATE_CAP = 200
+            effective_limit = min(limit, MAX_CANDIDATE_CAP)
 
-            deadline = time.perf_counter() + DENSE_STAGE_TIMEOUT_SEC
             hits: list[dict[str, Any]] = []
-
-            # Call 1: Primary search bounded by deadline
             try:
-                remaining_time = max(0.0, deadline - time.perf_counter())
                 hits = await asyncio.wait_for(
                     self.vector_provider.search_points(
                         collection_name=collection_name,
                         query_vector=query_vector,
                         filter_conditions=filter_conditions,
-                        limit=limit,
+                        limit=effective_limit,
                         offset=None,
                     ),
-                    timeout=remaining_time,
+                    timeout=DENSE_STAGE_TIMEOUT_SEC,
                 )
             except TimeoutError:
                 logger.warning("Primary dense search timed out; returning empty candidates to trigger graceful degradation")
                 hits = []
-
-            # Call 2: Supplementary search only if primary page hit full limit and we have headroom
-            if len(hits) == limit and limit < MAX_CANDIDATE_CAP:
-                remaining_time = max(0.0, deadline - time.perf_counter())
-                if remaining_time > 0.0:
-                    supp_limit = min(limit, MAX_CANDIDATE_CAP - len(hits))
-                    try:
-                        supp_hits = await asyncio.wait_for(
-                            self.vector_provider.search_points(
-                                collection_name=collection_name,
-                                query_vector=query_vector,
-                                filter_conditions=filter_conditions,
-                                limit=supp_limit,
-                                offset=len(hits),
-                            ),
-                            timeout=remaining_time,
-                        )
-                        # Deduplicate hits by point_id
-                        seen_points = {h.get("point_id") for h in hits}
-                        for sh in supp_hits:
-                            pid = sh.get("point_id")
-                            if pid not in seen_points:
-                                hits.append(sh)
-                                seen_points.add(pid)
-                    except TimeoutError:
-                        logger.warning("Supplementary dense over-fetch timed out; proceeding with primary hits")
-                    except Exception as supp_err:
-                        logger.warning("Supplementary dense over-fetch failed; proceeding with primary hits", error=str(supp_err))
-                else:
-                    logger.warning("Dense stage deadline reached before supplementary over-fetch; proceeding with primary hits")
 
             raw_hits = hits[:MAX_CANDIDATE_CAP]
 
@@ -197,29 +163,56 @@ class RetrievalOrchestrator:
             duration_ms = (time.perf_counter() - start_time) * 1000.0
             return candidates, duration_ms
         except Exception as exc:
+            from backend.modules.vector.schemas.errors import CollectionNotFoundError
             err_str = str(exc)
-            if "Not found: Collection" in err_str or (hasattr(exc, "status_code") and exc.status_code == 404):
+            if (
+                isinstance(exc, CollectionNotFoundError)
+                or getattr(exc, "http_status", None) == 404
+                or getattr(exc, "status_code", None) == 404
+                or getattr(exc, "code", None) == "VEC_002"
+                or "Not found: Collection" in err_str
+            ):
                 logger.info("Collection missing for workspace, treating as empty knowledge base.", collection_name=collection_name)
                 duration_ms = (time.perf_counter() - start_time) * 1000.0
                 return [], duration_ms
 
             logger.error("Dense stage execution failed", error=err_str)
             raise VectorStoreUnavailableError(
-                f"Dense vector retrieval failed (`RET_004`): {exc}"
+                "Dense vector retrieval failed (`RET_004`)."
             ) from exc
 
     async def _execute_sparse_stage(
-        self, query: str, tenant_id: str, limit: int
+        self,
+        query: str,
+        tenant_id: str,
+        limit: int,
+        filters: dict[str, Any] | Any | None = None,
     ) -> tuple[list[CandidatePointDTO], float]:
         start_time = time.perf_counter()
+        raw_doc_ids: set[UUID] | None = None
+        sparse_filters: dict[str, Any] = {}
+        if filters is not None:
+            raw_filters = filters.model_dump(exclude_none=True) if hasattr(filters, "model_dump") else dict(filters)
+            if "document_ids" in raw_filters and raw_filters["document_ids"] is not None:
+                raw_doc_ids = {UUID(str(d)) for d in raw_filters["document_ids"]}
+            for key in ("source_types", "date_range", "metadata_eq", "metadata_contains"):
+                if raw_filters.get(key):
+                    sparse_filters[key] = raw_filters[key]
+
+        search_kwargs: dict[str, Any] = {
+            "tenant_id": tenant_id,
+            "query": query,
+            "limit": limit,
+        }
+        if raw_doc_ids is not None:
+            search_kwargs["document_ids"] = raw_doc_ids
+        if sparse_filters:
+            search_kwargs["filters"] = sparse_filters
+
         try:
             if self.index_manager:
                 await self.index_manager.ensure_index(tenant_id)
-            candidates = await self.sparse_provider.search_keywords(
-                tenant_id=tenant_id,
-                query=query,
-                limit=limit,
-            )
+            candidates = await self.sparse_provider.search_keywords(**search_kwargs)
             duration_ms = (time.perf_counter() - start_time) * 1000.0
             return candidates, duration_ms
         except SparseIndexNotFoundError as exc:
@@ -230,11 +223,7 @@ class RetrievalOrchestrator:
                         tenant_id=tenant_id,
                     )
                     await self.index_manager.ensure_index(tenant_id)
-                    candidates = await self.sparse_provider.search_keywords(
-                        tenant_id=tenant_id,
-                        query=query,
-                        limit=limit,
-                    )
+                    candidates = await self.sparse_provider.search_keywords(**search_kwargs)
                     duration_ms = (time.perf_counter() - start_time) * 1000.0
                     return candidates, duration_ms
                 except Exception as auto_exc:
@@ -256,6 +245,155 @@ class RetrievalOrchestrator:
             # If unexpected error in sparse, return empty list to allow fallback/degradation
             duration_ms = (time.perf_counter() - start_time) * 1000.0
             return [], duration_ms
+
+    def _get_rerank_candidate_cap(self) -> int:
+        try:
+            from backend.core.config import get_settings
+            return int(get_settings().retrieval.rerank_candidate_cap)
+        except Exception:
+            return 30
+
+    def _normalize_rerank_scores(self, candidates: list[Any]) -> None:
+        score_is_logit = getattr(self.reranker_provider, "score_is_logit", True)
+        for candidate in candidates:
+            score = candidate.raw_rerank_score
+            if score is None:
+                candidate.normalized_relevance_score = candidate.rrf_score
+            elif score_is_logit:
+                clamped = max(-50.0, min(50.0, float(score)))
+                candidate.normalized_relevance_score = round(1.0 / (1.0 + math.exp(-clamped)), 6)
+            else:
+                candidate.normalized_relevance_score = round(max(0.0, min(1.0, float(score))), 6)
+
+    async def _validate_candidates_fail_closed(
+        self,
+        deduped: list[Any],
+        tenant_id: str,
+        dense_candidates: list[CandidatePointDTO] | None = None,
+        sparse_candidates: list[CandidatePointDTO] | None = None,
+    ) -> tuple[list[Any], list[CandidatePointDTO] | None, list[CandidatePointDTO] | None]:
+        """Authoritatively validate candidates against PostgreSQL (Stage 2.5), failing closed on DB errors or missing repo."""
+        all_items = list(deduped)
+        if dense_candidates:
+            all_items.extend(dense_candidates)
+        if sparse_candidates:
+            all_items.extend(sparse_candidates)
+
+        if not all_items:
+            return deduped, dense_candidates, sparse_candidates
+
+        if not self.repository:
+            logger.error(
+                "Authoritative candidate validation repository missing; failing closed",
+                tenant_id=tenant_id,
+                candidate_count=len(all_items),
+            )
+            return [], ([] if dense_candidates is not None else None), ([] if sparse_candidates is not None else None)
+
+        if hasattr(self.repository, "validate_active_candidates"):
+            candidate_tuples = {
+                (c.chunk_id, c.document_id, c.document_version_id)
+                for c in all_items
+                if getattr(c, "chunk_id", None) and getattr(c, "document_id", None) and getattr(c, "document_version_id", None)
+            }
+            if not candidate_tuples:
+                logger.warning(
+                    "Candidates missing required (chunk_id, document_id, document_version_id) tuples; failing closed",
+                    tenant_id=tenant_id,
+                    candidate_count=len(all_items),
+                )
+                return [], ([] if dense_candidates is not None else None), ([] if sparse_candidates is not None else None)
+
+            valid_tuples = None
+            last_exc = None
+            for attempt in range(2):
+                try:
+                    valid_tuples = await self.repository.validate_active_candidates(
+                        candidate_tuples, tenant_id
+                    )
+                    break
+                except Exception as exc:
+                    last_exc = exc
+                    if attempt == 0:
+                        logger.warning(
+                            "Transient DB error during candidate validation; retrying once with 100ms backoff",
+                            error=str(exc),
+                            tenant_id=tenant_id,
+                            attempt=attempt + 1,
+                        )
+                        await asyncio.sleep(0.1)
+
+            if valid_tuples is None:
+                logger.error(
+                    "Authoritative candidate validation failed after retry; strictly failing closed to protect prompt grounding",
+                    error=str(last_exc),
+                    tenant_id=tenant_id,
+                    candidate_count=len(deduped),
+                )
+                try:
+                    from backend.observability.metrics.prometheus import RETRIEVAL_VALIDATION_ERRORS_TOTAL
+                    RETRIEVAL_VALIDATION_ERRORS_TOTAL.labels(tenant_id=tenant_id, stage="validate_active_candidates").inc()
+                except Exception:
+                    pass
+                return [], ([] if dense_candidates is not None else None), ([] if sparse_candidates is not None else None)
+
+            def _is_valid_tuple(c: Any) -> bool:
+                return (getattr(c, "chunk_id", None), getattr(c, "document_id", None), getattr(c, "document_version_id", None)) in valid_tuples
+
+            return (
+                [c for c in deduped if _is_valid_tuple(c)],
+                [c for c in dense_candidates if _is_valid_tuple(c)] if dense_candidates is not None else None,
+                [c for c in sparse_candidates if _is_valid_tuple(c)] if sparse_candidates is not None else None,
+            )
+
+        if hasattr(self.repository, "filter_active_ready_document_ids"):
+            candidate_doc_ids = {
+                c.document_id for c in all_items if getattr(c, "document_id", None)
+            }
+            if not candidate_doc_ids:
+                logger.warning("Candidates missing document_id; failing closed", tenant_id=tenant_id)
+                return [], ([] if dense_candidates is not None else None), ([] if sparse_candidates is not None else None)
+
+            valid_doc_ids = None
+            last_exc = None
+            for attempt in range(2):
+                try:
+                    valid_doc_ids = await self.repository.filter_active_ready_document_ids(
+                        candidate_doc_ids, tenant_id
+                    )
+                    break
+                except Exception as exc:
+                    last_exc = exc
+                    if attempt == 0:
+                        logger.warning(
+                            "Transient DB error during document validity check; retrying once with 100ms backoff",
+                            error=str(exc),
+                            tenant_id=tenant_id,
+                            attempt=attempt + 1,
+                        )
+                        await asyncio.sleep(0.1)
+
+            if valid_doc_ids is None:
+                logger.error(
+                    "Defense-in-depth document validity check failed after retry; strictly failing closed to protect prompt grounding",
+                    error=str(last_exc),
+                    tenant_id=tenant_id,
+                    candidate_count=len(deduped),
+                )
+                try:
+                    from backend.observability.metrics.prometheus import RETRIEVAL_VALIDATION_ERRORS_TOTAL
+                    RETRIEVAL_VALIDATION_ERRORS_TOTAL.labels(tenant_id=tenant_id, stage="filter_active_ready_document_ids").inc()
+                except Exception:
+                    pass
+                return [], ([] if dense_candidates is not None else None), ([] if sparse_candidates is not None else None)
+
+            return (
+                [c for c in deduped if getattr(c, "document_id", None) in valid_doc_ids],
+                [c for c in dense_candidates if getattr(c, "document_id", None) in valid_doc_ids] if dense_candidates is not None else None,
+                [c for c in sparse_candidates if getattr(c, "document_id", None) in valid_doc_ids] if sparse_candidates is not None else None,
+            )
+
+        return deduped, dense_candidates, sparse_candidates
 
     def _validate_and_clean_query(self, query: str) -> str:
         clean = query.strip()
@@ -351,19 +489,21 @@ class RetrievalOrchestrator:
         try:
             collection_name = self._get_collection_name(options, tenant_id=tenant_id)
 
+            active_filters = getattr(options, "filter_dsl", None) or getattr(options, "filters", None)
+
             # Stage 1: Parallel Dense + Sparse Retrieval (`await asyncio.gather`)
             dense_task = self._execute_dense_stage(
                 query=query_clean,
                 tenant_id=tenant_id,
                 collection_name=collection_name,
                 limit=options.limit_dense,
-                filters=getattr(options, "filter_dsl", None)
-                or getattr(options, "filters", None),
+                filters=active_filters,
             )
             sparse_task = self._execute_sparse_stage(
                 query=query_clean,
                 tenant_id=tenant_id,
                 limit=options.limit_sparse,
+                filters=active_filters,
             )
 
             (dense_candidates, dense_ms), (sparse_candidates, sparse_ms) = (
@@ -381,93 +521,11 @@ class RetrievalOrchestrator:
             rrf_ms = (time.perf_counter() - rrf_start) * 1000.0
 
             # Stage 2.5: Authoritative candidate validation against PostgreSQL state (`RET-002`)
-            if self.repository and hasattr(self.repository, "validate_active_candidates"):
-                candidate_tuples = {
-                    (c.chunk_id, c.document_id, c.document_version_id)
-                    for c in deduped
-                    if getattr(c, "chunk_id", None) and getattr(c, "document_id", None) and getattr(c, "document_version_id", None)
-                }
-                if candidate_tuples:
-                    valid_tuples = None
-                    last_exc = None
-                    for attempt in range(2):
-                        try:
-                            valid_tuples = await self.repository.validate_active_candidates(
-                                candidate_tuples, tenant_id
-                            )
-                            break
-                        except Exception as exc:
-                            last_exc = exc
-                            if attempt == 0:
-                                logger.warning(
-                                    "Transient DB error during candidate validation; retrying once with 100ms backoff",
-                                    error=str(exc),
-                                    tenant_id=tenant_id,
-                                    attempt=attempt + 1,
-                                )
-                                await asyncio.sleep(0.1)
+            deduped, _, _ = await self._validate_candidates_fail_closed(deduped, tenant_id)
 
-                    if valid_tuples is not None:
-                        deduped = [
-                            c for c in deduped
-                            if (getattr(c, "chunk_id", None), getattr(c, "document_id", None), getattr(c, "document_version_id", None)) in valid_tuples
-                        ]
-                    else:
-                        logger.error(
-                            "Authoritative candidate validation failed after retry; strictly failing closed to protect prompt grounding",
-                            error=str(last_exc),
-                            tenant_id=tenant_id,
-                            candidate_count=len(deduped),
-                        )
-                        try:
-                            from backend.observability.metrics.prometheus import RETRIEVAL_VALIDATION_ERRORS_TOTAL
-                            RETRIEVAL_VALIDATION_ERRORS_TOTAL.labels(tenant_id=tenant_id, stage="validate_active_candidates").inc()
-                        except Exception:
-                            pass
-                        deduped = []
-            elif self.repository and hasattr(self.repository, "filter_active_ready_document_ids"):
-                candidate_doc_ids = {
-                    c.document_id for c in deduped if getattr(c, "document_id", None)
-                }
-                if candidate_doc_ids:
-                    valid_doc_ids = None
-                    last_exc = None
-                    for attempt in range(2):
-                        try:
-                            valid_doc_ids = await self.repository.filter_active_ready_document_ids(
-                                candidate_doc_ids, tenant_id
-                            )
-                            break
-                        except Exception as exc:
-                            last_exc = exc
-                            if attempt == 0:
-                                logger.warning(
-                                    "Transient DB error during document validity check; retrying once with 100ms backoff",
-                                    error=str(exc),
-                                    tenant_id=tenant_id,
-                                    attempt=attempt + 1,
-                                )
-                                await asyncio.sleep(0.1)
-
-                    if valid_doc_ids is not None:
-                        deduped = [c for c in deduped if getattr(c, "document_id", None) in valid_doc_ids]
-                    else:
-                        logger.error(
-                            "Defense-in-depth document validity check failed after retry; strictly failing closed to protect prompt grounding",
-                            error=str(last_exc),
-                            tenant_id=tenant_id,
-                            candidate_count=len(deduped),
-                        )
-                        try:
-                            from backend.observability.metrics.prometheus import RETRIEVAL_VALIDATION_ERRORS_TOTAL
-                            RETRIEVAL_VALIDATION_ERRORS_TOTAL.labels(tenant_id=tenant_id, stage="filter_active_ready_document_ids").inc()
-                        except Exception:
-                            pass
-                        deduped = []
-
-            # Stage 3: Cross-Encoder Reranking (`strictly bounded to top N <= 30 per ADR-M4-002`)
+            # Stage 3: Cross-Encoder Reranking (`bounded by rerank_candidate_cap <= 30 per ADR-M4-002`)
             rerank_start = time.perf_counter()
-            rerank_input = deduped[:30]
+            rerank_input = deduped[: self._get_rerank_candidate_cap()]
             final_evidence = await self.reranker_provider.rerank(
                 query=query_clean,
                 candidates=rerank_input,
@@ -475,14 +533,7 @@ class RetrievalOrchestrator:
             )
 
             # Centralized Provider-Independent Score Normalization Layer
-            for candidate in final_evidence:
-                score = candidate.raw_rerank_score
-                if score is not None:
-                    # Apply sigmoid to convert cross-encoder logits ([-10, 10]) into probabilities ([0, 1])
-                    candidate.normalized_relevance_score = round(1.0 / (1.0 + math.exp(-score)), 6)
-                else:
-                    # Fallback to RRF score if reranking was bypassed
-                    candidate.normalized_relevance_score = candidate.rrf_score
+            self._normalize_rerank_scores(final_evidence)
 
             rerank_ms = (time.perf_counter() - rerank_start) * 1000.0
 
@@ -540,18 +591,20 @@ class RetrievalOrchestrator:
 
         collection_name = self._get_collection_name(options, tenant_id=tenant_id)
 
+        active_filters = getattr(options, "filter_dsl", None) or getattr(options, "filters", None)
+
         dense_task = self._execute_dense_stage(
             query=query_clean,
             tenant_id=tenant_id,
             collection_name=collection_name,
             limit=options.limit_dense,
-            filters=getattr(options, "filter_dsl", None)
-            or getattr(options, "filters", None),
+            filters=active_filters,
         )
         sparse_task = self._execute_sparse_stage(
             query=query_clean,
             tenant_id=tenant_id,
             limit=options.limit_sparse,
+            filters=active_filters,
         )
 
         (dense_candidates, dense_ms), (sparse_candidates, sparse_ms) = (
@@ -567,39 +620,18 @@ class RetrievalOrchestrator:
         )
         rrf_ms = (time.perf_counter() - rrf_start) * 1000.0
 
-        # Stage 2.5: Authoritative candidate validation in sandbox mode
-        if self.repository and hasattr(self.repository, "validate_active_candidates"):
-            try:
-                candidate_tuples = {
-                    (c.chunk_id, c.document_id, c.document_version_id)
-                    for c in deduped
-                    if getattr(c, "chunk_id", None) and getattr(c, "document_id", None) and getattr(c, "document_version_id", None)
-                }
-                if candidate_tuples:
-                    valid_tuples = await self.repository.validate_active_candidates(
-                        candidate_tuples, tenant_id
-                    )
-                    deduped = [
-                        c for c in deduped
-                        if (getattr(c, "chunk_id", None), getattr(c, "document_id", None), getattr(c, "document_version_id", None)) in valid_tuples
-                    ]
-            except Exception as exc:
-                logger.warning("Sandbox candidate validation failed; proceeding with caution", error=str(exc))
-        elif self.repository and hasattr(self.repository, "filter_active_ready_document_ids"):
-            try:
-                candidate_doc_ids = {
-                    c.document_id for c in deduped if getattr(c, "document_id", None)
-                }
-                if candidate_doc_ids:
-                    valid_doc_ids = await self.repository.filter_active_ready_document_ids(
-                        candidate_doc_ids, tenant_id
-                    )
-                    deduped = [c for c in deduped if getattr(c, "document_id", None) in valid_doc_ids]
-            except Exception as exc:
-                logger.warning("Sandbox document validity check failed; proceeding with caution", error=str(exc))
+        # Stage 2.5: Fail-closed authoritative candidate validation across all sandbox result lists (P3-F01)
+        deduped, dense_candidates, sparse_candidates = await self._validate_candidates_fail_closed(
+            deduped,
+            tenant_id,
+            dense_candidates=dense_candidates,
+            sparse_candidates=sparse_candidates,
+        )
+        dense_candidates = dense_candidates or []
+        sparse_candidates = sparse_candidates or []
 
         rerank_start = time.perf_counter()
-        rerank_input = [c.model_copy(deep=True) for c in deduped[:30]]
+        rerank_input = [c.model_copy(deep=True) for c in deduped[: self._get_rerank_candidate_cap()]]
         final_reranked = await self.reranker_provider.rerank(
             query=query_clean,
             candidates=rerank_input,
@@ -607,12 +639,7 @@ class RetrievalOrchestrator:
         )
 
         # Centralized Provider-Independent Score Normalization Layer
-        for candidate in final_reranked:
-            score = candidate.raw_rerank_score
-            if score is not None:
-                candidate.normalized_relevance_score = round(1.0 / (1.0 + math.exp(-score)), 6)
-            else:
-                candidate.normalized_relevance_score = candidate.rrf_score
+        self._normalize_rerank_scores(final_reranked)
 
         rerank_ms = (time.perf_counter() - rerank_start) * 1000.0
 

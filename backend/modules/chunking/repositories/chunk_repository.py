@@ -109,16 +109,19 @@ class DocumentChunkRepository(BaseRepository[DocumentChunk]):
         """Fetch all chunks for a tenant that belong to active versions of READY, non-deleted documents."""
         from backend.document.models.document import Document, DocumentVersion
         from backend.document.models.status import DocumentStatus
+        from backend.models.entities.folder import Folder
 
         stmt = (
             select(DocumentChunk)
             .join(Document, DocumentChunk.document_id == Document.id)
             .join(DocumentVersion, DocumentChunk.document_version_id == DocumentVersion.id)
+            .outerjoin(Folder, Document.folder_id == Folder.id)
             .where(
                 DocumentChunk.tenant_id == str(tenant_id),
                 DocumentChunk.is_deleted.is_(False),
                 Document.is_deleted.is_(False),
                 Document.status == DocumentStatus.READY.value,
+                Document.folder_id.is_(None) | Folder.is_deleted.is_(False),
                 DocumentVersion.is_deleted.is_(False),
                 DocumentVersion.is_active_vector.is_(True),
                 Document.latest_version_id == DocumentVersion.id,

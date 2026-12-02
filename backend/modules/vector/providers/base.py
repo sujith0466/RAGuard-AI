@@ -77,6 +77,32 @@ class BaseVectorDBProvider(ABC):
             Number of points deleted or operation status count.
         """
 
+    async def set_payload_by_filter(
+        self,
+        collection_name: str,
+        payload: dict[str, Any],
+        filter_conditions: dict[str, Any],
+    ) -> int:
+        """Update payload fields in-place for points matching filter conditions."""
+        raise NotImplementedError("set_payload_by_filter is not implemented by this provider")
+
+    async def delete_payload_keys_by_filter(
+        self,
+        collection_name: str,
+        keys: list[str],
+        filter_conditions: dict[str, Any],
+    ) -> int:
+        """Delete specific payload keys in-place for points matching filter conditions."""
+        raise NotImplementedError("delete_payload_keys_by_filter is not implemented by this provider")
+
+    async def get_sample_payload_keys_by_filter(
+        self,
+        collection_name: str,
+        filter_conditions: dict[str, Any],
+    ) -> set[str]:
+        """Return payload keys present on a matching point, or empty set."""
+        return set()
+
     @abstractmethod
     async def get_collection_info(self, collection_name: str) -> CollectionSummaryDTO:
         """Fetch summary health metrics and point counts for a target collection.

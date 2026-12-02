@@ -5,8 +5,10 @@ INT8 scalar quantization support (`ADR-M3-002`), exact payload indexing for mult
 filtering (`ADR-M3-001`), and standardized domain error mapping (`VEC_xxx`).
 """
 
+import asyncio
 import time
 from typing import Any
+import weakref
 
 from qdrant_client import AsyncQdrantClient
 from qdrant_client.http import models as qdrant_models
@@ -35,6 +37,22 @@ class QdrantVectorDBProvider(BaseVectorDBProvider):
 
     def __init__(self, client: AsyncQdrantClient | None = None) -> None:
         self._client = client
+        self._initialized_collections: dict[str, int] = {}
+        self._initialized_indexes: dict[str, set[str]] = {}
+        self._init_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]] = weakref.WeakKeyDictionary()
+        self._fallback_init_locks: dict[str, asyncio.Lock] = {}
+
+    def _get_collection_init_lock(self, collection_name: str) -> asyncio.Lock:
+        try:
+            loop = asyncio.get_running_loop()
+            locks_map = self._init_locks.setdefault(loop, {})
+        except RuntimeError:
+            locks_map = self._fallback_init_locks
+        lock = locks_map.get(collection_name)
+        if lock is None:
+            lock = asyncio.Lock()
+            locks_map[collection_name] = lock
+        return lock
 
     @property
     def client(self) -> AsyncQdrantClient:
@@ -59,6 +77,14 @@ class QdrantVectorDBProvider(BaseVectorDBProvider):
 
     async def ensure_collection(self, config: CollectionConfigDTO) -> bool:
         """Ensure the target collection exists with exact dimension and quantization settings."""
+        if self._initialized_collections.get(config.collection_name) == config.dimension:
+            return True
+        async with self._get_collection_init_lock(config.collection_name):
+            if self._initialized_collections.get(config.collection_name) == config.dimension:
+                return True
+            return await self._ensure_collection_unlocked(config)
+
+    async def _ensure_collection_unlocked(self, config: CollectionConfigDTO) -> bool:
         log = logger.bind(
             collection_name=config.collection_name, dimension=config.dimension
         )
@@ -74,6 +100,7 @@ class QdrantVectorDBProvider(BaseVectorDBProvider):
                     raise
             if exists:
                 log.debug("Target Qdrant collection already exists; verifying status")
+                self._initialized_collections[config.collection_name] = config.dimension
                 return True
 
             log.info(
@@ -108,10 +135,12 @@ class QdrantVectorDBProvider(BaseVectorDBProvider):
                 quantization_config=quantization_config,
             )
             QdrantMetrics.record_collection_creation()
+            self._initialized_collections[config.collection_name] = config.dimension
             return True
         except Exception as exc:
             if "already exists" in str(exc).lower():
                 log.debug("Collection creation race condition: Collection already exists")
+                self._initialized_collections[config.collection_name] = config.dimension
                 return True
             log.error("Failed to ensure Qdrant collection topology", error=str(exc))
             raise QdrantConnectionError(
@@ -122,21 +151,36 @@ class QdrantVectorDBProvider(BaseVectorDBProvider):
     async def create_payload_indexes(
         self, collection_name: str, indexed_fields: list[str]
     ) -> bool:
-        """Create keyword index structures on payload fields (`ADR-M3-001`)."""
-        log = logger.bind(
-            collection_name=collection_name, indexed_fields=indexed_fields
-        )
-        try:
-            for field in indexed_fields:
+        """Create keyword/datetime index structures on payload fields (`ADR-M3-001`) in parallel."""
+        cached_fields = self._initialized_indexes.setdefault(collection_name, set())
+        if all(f in cached_fields for f in indexed_fields):
+            return True
+
+        async with self._get_collection_init_lock(f"idx:{collection_name}"):
+            cached_fields = self._initialized_indexes.setdefault(collection_name, set())
+            pending_fields = [f for f in indexed_fields if f not in cached_fields]
+            if not pending_fields:
+                return True
+
+            log = logger.bind(
+                collection_name=collection_name, indexed_fields=pending_fields
+            )
+
+            async def _create_one(field: str) -> None:
+                schema = (
+                    qdrant_models.PayloadSchemaType.DATETIME
+                    if field == "created_at"
+                    else qdrant_models.PayloadSchemaType.KEYWORD
+                )
                 try:
                     await self.client.create_payload_index(
                         collection_name=collection_name,
                         field_name=field,
-                        field_schema=qdrant_models.PayloadSchemaType.KEYWORD,
+                        field_schema=schema,
                     )
                     QdrantMetrics.record_payload_index_creation()
+                    cached_fields.add(field)
                 except Exception as idx_exc:
-                    # If index already exists or status is running, log and continue safely
                     if (
                         "already exists" in str(idx_exc).lower()
                         or "running" in str(idx_exc).lower()
@@ -144,15 +188,19 @@ class QdrantVectorDBProvider(BaseVectorDBProvider):
                         log.debug(
                             "Payload index already present or initializing", field=field
                         )
+                        cached_fields.add(field)
                     else:
                         raise
-            return True
-        except Exception as exc:
-            log.error("Failed to create payload indexes in Qdrant", error=str(exc))
-            raise QdrantConnectionError(
-                message=f"Failed to create payload indexes on '{collection_name}': {exc}",
-                detail={"collection_name": collection_name, "error": str(exc)},
-            ) from exc
+
+            try:
+                await asyncio.gather(*(_create_one(f) for f in pending_fields))
+                return True
+            except Exception as exc:
+                log.error("Failed to create payload indexes in Qdrant", error=str(exc))
+                raise QdrantConnectionError(
+                    message=f"Failed to create payload indexes on '{collection_name}': {exc}",
+                    detail={"collection_name": collection_name, "error": str(exc)},
+                ) from exc
 
     async def upsert_points(
         self, collection_name: str, points: list[VectorPointDTO]
@@ -187,6 +235,8 @@ class QdrantVectorDBProvider(BaseVectorDBProvider):
             err_str = str(exc).lower()
             log.error("Qdrant point batch upsert failed", error=err_str)
             if "not found" in err_str:
+                self._initialized_collections.pop(collection_name, None)
+                self._initialized_indexes.pop(collection_name, None)
                 raise CollectionNotFoundError(
                     message=f"Collection '{collection_name}' not found during batch upsert.",
                     detail={"collection_name": collection_name},
@@ -210,6 +260,180 @@ class QdrantVectorDBProvider(BaseVectorDBProvider):
                 detail={"collection_name": collection_name, "error": str(exc)},
             ) from exc
 
+    def _build_filter_conditions(
+        self, filter_conditions: dict[str, Any]
+    ) -> list[qdrant_models.FieldCondition]:
+        """Translate structured filter dict into Qdrant FieldConditions."""
+        from backend.modules.vector.services.vector_service import RESERVED_PAYLOAD_FIELDS
+
+        must_conditions: list[qdrant_models.FieldCondition] = []
+        for key, value in filter_conditions.items():
+            if value is None:
+                continue
+            if key == "document_ids" and isinstance(value, list):
+                if value:
+                    must_conditions.append(
+                        qdrant_models.FieldCondition(
+                            key="document_id",
+                            match=qdrant_models.MatchAny(any=[str(v) for v in value]),
+                        )
+                    )
+            elif key == "source_types" and isinstance(value, list):
+                if value:
+                    must_conditions.append(
+                        qdrant_models.FieldCondition(
+                            key="source_type",
+                            match=qdrant_models.MatchAny(any=[str(v) for v in value]),
+                        )
+                    )
+            elif key == "metadata_eq" and isinstance(value, dict):
+                for mk, mv in value.items():
+                    key_str = str(mk)
+                    if key_str in RESERVED_PAYLOAD_FIELDS:
+                        continue
+                    must_conditions.append(
+                        qdrant_models.FieldCondition(
+                            key=key_str,
+                            match=qdrant_models.MatchValue(value=mv),
+                        )
+                    )
+            elif key == "metadata_contains" and isinstance(value, dict):
+                for mk, mv in value.items():
+                    key_str = str(mk)
+                    if key_str in RESERVED_PAYLOAD_FIELDS:
+                        continue
+                    must_conditions.append(
+                        qdrant_models.FieldCondition(
+                            key=key_str,
+                            match=qdrant_models.MatchText(text=str(mv)),
+                        )
+                    )
+            elif key == "date_range" and isinstance(value, dict):
+                start_dt = value.get("start")
+                end_dt = value.get("end")
+                if start_dt is not None or end_dt is not None:
+                    must_conditions.append(
+                        qdrant_models.FieldCondition(
+                            key="created_at",
+                            range=qdrant_models.DatetimeRange(gte=start_dt, lte=end_dt),
+                        )
+                    )
+            elif isinstance(value, list):
+                if value:
+                    must_conditions.append(
+                        qdrant_models.FieldCondition(
+                            key=key,
+                            match=qdrant_models.MatchAny(any=[str(v) for v in value]),
+                        )
+                    )
+            else:
+                must_conditions.append(
+                    qdrant_models.FieldCondition(
+                        key=key,
+                        match=qdrant_models.MatchValue(value=value),
+                    )
+                )
+        return must_conditions
+
+    async def set_payload_by_filter(
+        self,
+        collection_name: str,
+        payload: dict[str, Any],
+        filter_conditions: dict[str, Any],
+    ) -> int:
+        """Update payload fields in-place for points matching filter conditions (`OPT-6`)."""
+        if not payload or not filter_conditions:
+            return 0
+
+        must_conditions = self._build_filter_conditions(filter_conditions)
+        if not must_conditions:
+            return 0
+
+        try:
+            filter_selector = qdrant_models.FilterSelector(
+                filter=qdrant_models.Filter(must=must_conditions)
+            )
+            result = await self.client.set_payload(
+                collection_name=collection_name,
+                payload=payload,
+                points=filter_selector,
+                wait=True,
+            )
+            return getattr(result, "operation_id", 1)
+        except Exception as exc:
+            err_str = str(exc).lower()
+            if "not found" in err_str:
+                self._initialized_collections.pop(collection_name, None)
+                self._initialized_indexes.pop(collection_name, None)
+                raise CollectionNotFoundError(
+                    message=f"Collection '{collection_name}' not found during set_payload.",
+                    detail={"collection_name": collection_name},
+                ) from exc
+            raise QdrantConnectionError(
+                message=f"Qdrant failure during set_payload: {exc}",
+                detail={"collection_name": collection_name, "error": str(exc)},
+            ) from exc
+
+    async def delete_payload_keys_by_filter(
+        self,
+        collection_name: str,
+        keys: list[str],
+        filter_conditions: dict[str, Any],
+    ) -> int:
+        """Delete specific payload keys in-place for points matching filter conditions (`P3-N14`)."""
+        if not keys or not filter_conditions:
+            return 0
+        must_conditions = self._build_filter_conditions(filter_conditions)
+        if not must_conditions:
+            return 0
+        try:
+            filter_selector = qdrant_models.FilterSelector(
+                filter=qdrant_models.Filter(must=must_conditions)
+            )
+            result = await self.client.delete_payload(
+                collection_name=collection_name,
+                keys=keys,
+                points=filter_selector,
+                wait=True,
+            )
+            return getattr(result, "operation_id", 1)
+        except Exception as exc:
+            err_str = str(exc).lower()
+            if "not found" in err_str:
+                self._initialized_collections.pop(collection_name, None)
+                self._initialized_indexes.pop(collection_name, None)
+                raise CollectionNotFoundError(
+                    message=f"Collection '{collection_name}' not found during delete_payload.",
+                    detail={"collection_name": collection_name},
+                ) from exc
+            raise QdrantConnectionError(
+                message=f"Qdrant failure during delete_payload: {exc}",
+                detail={"collection_name": collection_name, "error": str(exc)},
+            ) from exc
+
+    async def get_sample_payload_keys_by_filter(
+        self,
+        collection_name: str,
+        filter_conditions: dict[str, Any],
+    ) -> set[str]:
+        """Return payload keys present on the first matching point, or empty set."""
+        must_conditions = self._build_filter_conditions(filter_conditions)
+        if not must_conditions:
+            return set()
+        try:
+            records, _ = await self.client.scroll(
+                collection_name=collection_name,
+                scroll_filter=qdrant_models.Filter(must=must_conditions),
+                limit=1,
+                with_payload=True,
+                with_vectors=False,
+            )
+            if records and getattr(records[0], "payload", None):
+                return set(records[0].payload.keys())
+            return set()
+        except Exception:
+            return set()
+
     async def delete_points_by_filter(
         self,
         collection_name: str,
@@ -221,67 +445,7 @@ class QdrantVectorDBProvider(BaseVectorDBProvider):
 
         log = logger.bind(collection_name=collection_name, filter=filter_conditions)
         try:
-            must_conditions: list[qdrant_models.FieldCondition] = []
-            for key, value in filter_conditions.items():
-                if value is None:
-                    continue
-                if key == "document_ids" and isinstance(value, list):
-                    if value:
-                        must_conditions.append(
-                            qdrant_models.FieldCondition(
-                                key="document_id",
-                                match=qdrant_models.MatchAny(any=[str(v) for v in value]),
-                            )
-                        )
-                elif key == "source_types" and isinstance(value, list):
-                    if value:
-                        must_conditions.append(
-                            qdrant_models.FieldCondition(
-                                key="source_type",
-                                match=qdrant_models.MatchAny(any=[str(v) for v in value]),
-                            )
-                        )
-                elif key == "metadata_eq" and isinstance(value, dict):
-                    for mk, mv in value.items():
-                        must_conditions.append(
-                            qdrant_models.FieldCondition(
-                                key=str(mk),
-                                match=qdrant_models.MatchValue(value=mv),
-                            )
-                        )
-                elif key == "metadata_contains" and isinstance(value, dict):
-                    for mk, mv in value.items():
-                        must_conditions.append(
-                            qdrant_models.FieldCondition(
-                                key=str(mk),
-                                match=qdrant_models.MatchText(text=str(mv)),
-                            )
-                        )
-                elif key == "date_range" and isinstance(value, dict):
-                    start_dt = value.get("start")
-                    end_dt = value.get("end")
-                    if start_dt is not None or end_dt is not None:
-                        must_conditions.append(
-                            qdrant_models.FieldCondition(
-                                key="created_at",
-                                range=qdrant_models.DatetimeRange(gte=start_dt, lte=end_dt),
-                            )
-                        )
-                elif isinstance(value, list):
-                    if value:
-                        must_conditions.append(
-                            qdrant_models.FieldCondition(
-                                key=key,
-                                match=qdrant_models.MatchAny(any=[str(v) for v in value]),
-                            )
-                        )
-                else:
-                    must_conditions.append(
-                        qdrant_models.FieldCondition(
-                            key=key,
-                            match=qdrant_models.MatchValue(value=value),
-                        )
-                    )
+            must_conditions = self._build_filter_conditions(filter_conditions)
             if not must_conditions:
                 return 0
             filter_selector = qdrant_models.FilterSelector(
@@ -299,6 +463,8 @@ class QdrantVectorDBProvider(BaseVectorDBProvider):
             err_str = str(exc).lower()
             log.error("Failed to delete points by payload filter", error=err_str)
             if "not found" in err_str:
+                self._initialized_collections.pop(collection_name, None)
+                self._initialized_indexes.pop(collection_name, None)
                 raise CollectionNotFoundError(
                     message=f"Collection '{collection_name}' not found during point deletion.",
                     detail={"collection_name": collection_name},
@@ -337,6 +503,8 @@ class QdrantVectorDBProvider(BaseVectorDBProvider):
         except Exception as exc:
             err_str = str(exc).lower()
             if "not found" in err_str or "doesn't exist" in err_str:
+                self._initialized_collections.pop(collection_name, None)
+                self._initialized_indexes.pop(collection_name, None)
                 raise CollectionNotFoundError(
                     message=f"Collection '{collection_name}' does not exist in Qdrant cluster.",
                     detail={"collection_name": collection_name},
@@ -359,67 +527,7 @@ class QdrantVectorDBProvider(BaseVectorDBProvider):
             collection_name=collection_name, filter=filter_conditions, limit=limit, offset=offset
         )
         try:
-            must_conditions: list[qdrant_models.FieldCondition] = []
-            for key, value in filter_conditions.items():
-                if value is None:
-                    continue
-                if key == "document_ids" and isinstance(value, list):
-                    if value:
-                        must_conditions.append(
-                            qdrant_models.FieldCondition(
-                                key="document_id",
-                                match=qdrant_models.MatchAny(any=[str(v) for v in value]),
-                            )
-                        )
-                elif key == "source_types" and isinstance(value, list):
-                    if value:
-                        must_conditions.append(
-                            qdrant_models.FieldCondition(
-                                key="source_type",
-                                match=qdrant_models.MatchAny(any=[str(v) for v in value]),
-                            )
-                        )
-                elif key == "metadata_eq" and isinstance(value, dict):
-                    for mk, mv in value.items():
-                        must_conditions.append(
-                            qdrant_models.FieldCondition(
-                                key=str(mk),
-                                match=qdrant_models.MatchValue(value=mv),
-                            )
-                        )
-                elif key == "metadata_contains" and isinstance(value, dict):
-                    for mk, mv in value.items():
-                        must_conditions.append(
-                            qdrant_models.FieldCondition(
-                                key=str(mk),
-                                match=qdrant_models.MatchText(text=str(mv)),
-                            )
-                        )
-                elif key == "date_range" and isinstance(value, dict):
-                    start_dt = value.get("start")
-                    end_dt = value.get("end")
-                    if start_dt is not None or end_dt is not None:
-                        must_conditions.append(
-                            qdrant_models.FieldCondition(
-                                key="created_at",
-                                range=qdrant_models.DatetimeRange(gte=start_dt, lte=end_dt),
-                            )
-                        )
-                elif isinstance(value, list):
-                    if value:
-                        must_conditions.append(
-                            qdrant_models.FieldCondition(
-                                key=key,
-                                match=qdrant_models.MatchAny(any=[str(v) for v in value]),
-                            )
-                        )
-                else:
-                    must_conditions.append(
-                        qdrant_models.FieldCondition(
-                            key=key,
-                            match=qdrant_models.MatchValue(value=value),
-                        )
-                    )
+            must_conditions = self._build_filter_conditions(filter_conditions)
             filter_selector = (
                 qdrant_models.Filter(must=must_conditions) if must_conditions else None
             )
@@ -455,6 +563,8 @@ class QdrantVectorDBProvider(BaseVectorDBProvider):
             err_str = str(exc).lower()
             log.error("Failed to execute dense search in Qdrant", error=err_str)
             if "not found" in err_str or "doesn't exist" in err_str:
+                self._initialized_collections.pop(collection_name, None)
+                self._initialized_indexes.pop(collection_name, None)
                 raise CollectionNotFoundError(
                     message=f"Collection '{collection_name}' not found during point search.",
                     detail={"collection_name": collection_name},

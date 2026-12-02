@@ -144,6 +144,13 @@ async def _run_document_retention_sweep() -> dict:
                 await session.commit()
                 summary["documents_hard_deleted"] += len(doc_ids)
 
+                try:
+                    from backend.modules.retrieval.api.dependencies import get_sparse_index_manager
+                    for t_id in {doc_tenants.get(d_id, tenant_id) for d_id in doc_ids}:
+                        await get_sparse_index_manager().invalidate_index(t_id)
+                except Exception as bm25_err:
+                    logger.warning("Retention: BM25 invalidation failed for workspace %s: %s", ws_id, bm25_err)
+
         except Exception as e:
             summary["errors"] += 1
             logger.error("Document retention sweep failed for workspace %s: %s", ws_id, e)

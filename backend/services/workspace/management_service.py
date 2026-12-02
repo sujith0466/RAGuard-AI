@@ -682,6 +682,13 @@ class WorkspaceManagementService:
         await session.flush()
         await session.commit()
 
+        # Step 5d: Invalidate BM25 sparse index post-commit
+        try:
+            from backend.modules.retrieval.api.dependencies import get_sparse_index_manager
+            await get_sparse_index_manager().invalidate_index(str(workspace_id))
+        except Exception:
+            pass
+
         # 8. Post-commit event & metric
         from backend.core.events.dispatcher import get_dispatcher
         from backend.observability.metrics.prometheus import record_workspace_hard_deleted

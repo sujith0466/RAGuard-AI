@@ -15,7 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from backend.api.v1.schemas.common import ResponseMetadata, SuccessResponse
+from backend.core.dependencies.auth import UserContext, require_role
 from backend.core.dependencies.database import get_db
+from backend.core.dependencies.workspace import require_workspace_admin_or_owner
+from backend.core.permissions.rbac import Role
 from backend.modules.vector.api.dependencies import (
     get_vector_repository,
     get_vector_service,
@@ -43,6 +46,21 @@ def _build_metadata(request: Request) -> ResponseMetadata:
     return ResponseMetadata(request_id=req_id)
 
 
+async def _authorize_vector_mutation(
+    tenant_id: str,
+    current_user: UserContext,
+    session: AsyncSession,
+) -> None:
+    user_role = Role.from_str(current_user.role) if isinstance(current_user.role, str) else current_user.role
+    if user_role != Role.PLATFORM_ADMIN:
+        try:
+            ws_uuid = uuid.UUID(str(tenant_id))
+        except ValueError:
+            ws_uuid = None
+        if ws_uuid is not None:
+            await require_workspace_admin_or_owner(ws_uuid, current_user, session)
+
+
 @router.post(
     "/sync/{version_id}",
     response_model=SuccessResponse[VectorIndexMetadataDTO],
@@ -54,11 +72,32 @@ async def sync_document_vectors(
     request_dto: VectorSyncRequestDTO,
     request: Request,
     tenant_id: str = Depends(resolve_tenant),
+    current_user: UserContext = Depends(require_role(Role.ADMIN)),
     repo: VectorMetadataRepository = Depends(get_vector_repository),
     session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[VectorIndexMetadataDTO]:
     """Queue background Celery task to sync staged `ChunkEmbedding` arrays to Qdrant points (`ADR-M3-001`)."""
     try:
+        await _authorize_vector_mutation(tenant_id, current_user, session)
+        from backend.document.models.document import Document, DocumentVersion
+        doc_stmt = (
+            select(Document.id)
+            .join(DocumentVersion, DocumentVersion.document_id == Document.id)
+            .where(
+                Document.id == request_dto.document_id,
+                Document.tenant_id == tenant_id,
+                Document.is_deleted.is_(False),
+                DocumentVersion.id == version_id,
+                DocumentVersion.is_deleted.is_(False),
+            )
+            .limit(1)
+        )
+        if not (await session.execute(doc_stmt)).scalar_one_or_none():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Document or version not found in active tenant.",
+            )
+
         canonical_col = get_settings().qdrant.collection_name(tenant_id)
         if request_dto.collection_name and request_dto.collection_name != canonical_col:
             raise HTTPException(
@@ -194,11 +233,13 @@ async def delete_document_points(
     document_id: uuid.UUID,
     request: Request,
     tenant_id: str = Depends(resolve_tenant),
+    current_user: UserContext = Depends(require_role(Role.ADMIN)),
     service: VectorStorageService = Depends(get_vector_service),
     session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[PurgeSummaryDTO]:
     """Purge document vector points across all collections and mark metadata as deleted (`ADR-M3-001`)."""
     try:
+        await _authorize_vector_mutation(tenant_id, current_user, session)
         purged_count = await service.delete_document_points(document_id, tenant_id)
         await session.commit()
         return SuccessResponse(

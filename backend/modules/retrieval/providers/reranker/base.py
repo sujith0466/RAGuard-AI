@@ -12,6 +12,8 @@ from backend.modules.retrieval.schemas.retrieval_dto import RankedEvidenceDTO
 class BaseRerankerProvider(ABC):
     """Abstract interface for cross-encoder reranking engines (`Cohere`, `Local Cross-Encoder`)."""
 
+    score_is_logit: bool = True
+
     @abstractmethod
     async def rerank(
         self, query: str, candidates: list[RankedEvidenceDTO], top_k: int = 10

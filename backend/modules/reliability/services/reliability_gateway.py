@@ -318,6 +318,7 @@ class ReliabilityGateway:
                     if item.raw_rerank_score is not None
                     else item.rrf_score
                 ),
+                normalized_relevance_score=item.normalized_relevance_score,
                 rank=item.final_rank,
                 source="hybrid",
                 is_fallback=False,

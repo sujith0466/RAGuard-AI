@@ -53,14 +53,20 @@ def get_retrieval_repository(
     return RetrievalRepository(session)
 
 
+_sparse_index_manager_instance = None
+
+
 def get_sparse_index_manager() -> "SparseIndexManager":
-    """Inject the SparseIndexManager for BM25 index operations.
+    """Inject the shared SparseIndexManager singleton for BM25 index operations.
 
     NOTE: Does NOT take a session dependency — SparseIndexManager creates
     its own isolated sessions internally to avoid streaming concurrency issues.
     """
-    from backend.modules.retrieval.services.bm25_manager import SparseIndexManager
-    return SparseIndexManager(sparse_provider=_bm25_provider)
+    global _sparse_index_manager_instance
+    if _sparse_index_manager_instance is None:
+        from backend.modules.retrieval.services.bm25_manager import SparseIndexManager
+        _sparse_index_manager_instance = SparseIndexManager(sparse_provider=_bm25_provider)
+    return _sparse_index_manager_instance
 
 _reranker_provider_instance = None
 _embedding_provider_instance = None

@@ -38,6 +38,7 @@ from backend.modules.vector.schemas.payload import (
 logger = structlog.get_logger(__name__)
 
 RESERVED_PAYLOAD_FIELDS: frozenset[str] = frozenset({
+    "chunk_id",
     "tenant_id",
     "document_id",
     "document_version_id",
@@ -56,6 +57,7 @@ RESERVED_PAYLOAD_FIELDS: frozenset[str] = frozenset({
     "canonical_url",
     "final_url",
     "title",
+    "created_at",
 })
 
 
@@ -159,6 +161,14 @@ class VectorStorageService:
         doc_canonical_url = getattr(doc, "canonical_url", None)
         doc_final_url = getattr(doc, "final_url", None)
         doc_title = getattr(doc, "filename", None)
+        raw_created_at = getattr(doc, "created_at", None)
+        if raw_created_at is not None and hasattr(raw_created_at, "isoformat"):
+            doc_created_at = raw_created_at.isoformat()
+        elif raw_created_at is not None:
+            doc_created_at = str(raw_created_at)
+        else:
+            from datetime import UTC, datetime
+            doc_created_at = datetime.now(UTC).isoformat()
 
         try:
             # 4. Ensure collection exists with exact HNSW & INT8 scalar quantization (`ADR-M3-002`)
@@ -181,6 +191,7 @@ class VectorStorageService:
                     "content_hash",
                     "strategy_used",
                     "source_type",
+                    "created_at",
                 ],
             )
 
@@ -220,6 +231,7 @@ class VectorStorageService:
                     "canonical_url": doc_canonical_url,
                     "final_url": doc_final_url,
                     "title": doc_title,
+                    "created_at": doc_created_at,
                 }
 
                 points.append(
@@ -515,23 +527,40 @@ class VectorStorageService:
             log.warning("No collections found for document metadata sync")
             return
 
-        # 2. Extract new metadata dictionary
-        user_meta = dict(getattr(doc, "user_metadata", {}))
+        # 2. Extract and sanitize new metadata dictionary (OPT-6)
+        raw_user_meta = getattr(doc, "user_metadata", {}) or {}
+        clean_user_meta = {
+            k: v
+            for k, v in (dict(raw_user_meta) if isinstance(raw_user_meta, dict) else {}).items()
+            if k not in RESERVED_PAYLOAD_FIELDS
+        }
 
-        # 3. Update payloads in Qdrant (using filtering by document_id)
         filter_conds = {
             "tenant_id": doc.tenant_id,
             "document_id": str(doc.id),
         }
 
-        # In Qdrant, we can use `set_payload` or just re-upsert. Since we only want to update user_metadata,
-        # we can put user_metadata inside the payload. But we don't have a direct `set_payload` in our provider yet.
-        # Let's see if we have `update_points_payload` or we can fallback to re-upsert if needed.
-        # Wait, the architecture review says: "This task will `upsert` the new metadata payload into Qdrant".
-        # We can update the payload via the provider.
-
-        # Since I don't know the exact provider methods, I'll check if `update_payload_by_filter` exists.
-        # If not, I can just re-sync the document vectors by calling `sync_document_vectors`.
+        if hasattr(self.provider, "set_payload_by_filter"):
+            try:
+                for col in cols:
+                    stale_keys: list[str] = []
+                    if hasattr(self.provider, "get_sample_payload_keys_by_filter"):
+                        existing_keys = await self.provider.get_sample_payload_keys_by_filter(col, filter_conds)
+                        stale_keys = [
+                            k for k in existing_keys
+                            if k not in RESERVED_PAYLOAD_FIELDS and k not in clean_user_meta
+                        ]
+                    if stale_keys and hasattr(self.provider, "delete_payload_keys_by_filter"):
+                        await self.provider.delete_payload_keys_by_filter(col, stale_keys, filter_conds)
+                    if clean_user_meta:
+                        await self.provider.set_payload_by_filter(col, clean_user_meta, filter_conds)
+                if clean_user_meta or hasattr(self.provider, "delete_payload_keys_by_filter"):
+                    log.info("Updated document metadata in-place via Qdrant payload ops", collections=list(cols))
+                    return
+            except NotImplementedError:
+                pass
+            except Exception as exc:
+                log.warning("In-place payload metadata sync failed; falling back to vector re-sync", error=str(exc))
 
         if doc.latest_version_id:
             await self.sync_document_vectors(doc.id, doc.latest_version_id, doc.tenant_id)

@@ -43,9 +43,10 @@ def _handle_retrieval_exception(exc: Exception) -> None:
 
     if isinstance(exc, RAGuardException):
         raise exc
+    logger.error("Unhandled internal retrieval exception", error=str(exc), exc_info=True)
     raise RetrievalDomainException(
         code=RetrievalErrorCode.RET_004,
-        message=f"Internal retrieval error: {exc!s}",
+        message="Internal retrieval service error (`RET_004`).",
     ) from exc
 
 
@@ -188,6 +189,11 @@ async def get_history(
 from typing import Any
 
 from backend.modules.retrieval.api.dependencies import get_sparse_index_manager
+from backend.core.dependencies.auth import UserContext, require_role
+from backend.core.dependencies.database import get_db
+from backend.core.dependencies.workspace import require_workspace_admin_or_owner
+from backend.core.permissions.rbac import Role
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 @router.post(
@@ -199,8 +205,18 @@ from backend.modules.retrieval.api.dependencies import get_sparse_index_manager
 async def admin_reindex_bm25(
     request: Request,
     tenant_id: str = Depends(resolve_tenant),
+    current_user: UserContext = Depends(require_role(Role.ADMIN)),
+    db: AsyncSession = Depends(get_db),
     index_manager: Any = Depends(get_sparse_index_manager),
 ) -> SuccessResponse[dict[str, Any]]:
+    user_role = Role.from_str(current_user.role) if isinstance(current_user.role, str) else current_user.role
+    if user_role != Role.PLATFORM_ADMIN:
+        try:
+            ws_uuid = uuid.UUID(str(tenant_id))
+        except ValueError:
+            ws_uuid = None
+        if ws_uuid is not None:
+            await require_workspace_admin_or_owner(ws_uuid, current_user, db)
     try:
         count = await index_manager.rebuild_index(tenant_id)
         return SuccessResponse[dict[str, Any]](

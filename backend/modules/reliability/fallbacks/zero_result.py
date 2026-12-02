@@ -82,7 +82,7 @@ class ZeroResultRecoverer:
             raise ZeroResultRecoveryFailedError(
                 tenant_id=tenant_id,
                 query=query,
-                detail={"reason": f"Sparse index uninitialized: {exc}"},
+                detail={"reason": "Sparse index uninitialized (`RET_002`)."},
             ) from exc
         except Exception as exc:
             logger.error(
@@ -93,23 +93,31 @@ class ZeroResultRecoverer:
             raise ZeroResultRecoveryFailedError(
                 tenant_id=tenant_id,
                 query=query,
-                detail={"reason": f"Execution failure: {exc}"},
+                detail={"reason": "Zero-result recovery execution failed."},
             ) from exc
 
-        if raw_candidates and self.repository is not None:
-            try:
-                tuples = {
-                    (c.chunk_id, c.document_id, c.document_version_id)
-                    for c in raw_candidates
-                }
-                valid_set = await self.repository.validate_active_candidates(tuples, tenant_id)
-                raw_candidates = [
-                    c for c in raw_candidates
-                    if (c.chunk_id, c.document_id, c.document_version_id) in valid_set
-                ]
-            except Exception as val_exc:
-                logger.error("Zero-result active-document validation failed; failing closed", error=str(val_exc))
+        if raw_candidates:
+            if self.repository is None:
+                logger.error("Zero-result active-document validation repository missing; failing closed", tenant_id=tenant_id)
                 raw_candidates = []
+            else:
+                try:
+                    tuples = {
+                        (c.chunk_id, c.document_id, c.document_version_id)
+                        for c in raw_candidates
+                        if getattr(c, "chunk_id", None) and getattr(c, "document_id", None) and getattr(c, "document_version_id", None)
+                    }
+                    if not tuples:
+                        raw_candidates = []
+                    else:
+                        valid_set = await self.repository.validate_active_candidates(tuples, tenant_id)
+                        raw_candidates = [
+                            c for c in raw_candidates
+                            if (c.chunk_id, c.document_id, c.document_version_id) in valid_set
+                        ]
+                except Exception as val_exc:
+                    logger.error("Zero-result active-document validation failed; failing closed", error=str(val_exc))
+                    raw_candidates = []
 
         if not raw_candidates:
             logger.info(

@@ -6,6 +6,7 @@ matching to satisfy exact term recall requirements.
 """
 
 from collections import Counter, OrderedDict
+from datetime import datetime
 import math
 import re
 from typing import TYPE_CHECKING, Any
@@ -170,6 +171,8 @@ class _TenantBM25Index:
         self.doc_term_counts: dict[UUID, Counter[str]] = {}
         self.doc_lengths: dict[UUID, int] = {}
         self.doc_term_freqs: dict[str, int] = {}
+        self.inverted_index: dict[str, dict[UUID, int]] = {}
+        self._total_doc_length: int = 0
         self.avgdl: float = 0.0
 
     def add_document(
@@ -199,9 +202,15 @@ class _TenantBM25Index:
         }
         self.doc_term_counts[chunk_id] = counts
         self.doc_lengths[chunk_id] = length
+        self._total_doc_length += length
 
-        for term in counts.keys():
+        for term, tf in counts.items():
             self.doc_term_freqs[term] = self.doc_term_freqs.get(term, 0) + 1
+            postings = self.inverted_index.get(term)
+            if postings is None:
+                self.inverted_index[term] = {chunk_id: tf}
+            else:
+                postings[chunk_id] = tf
 
         self._recompute_avgdl()
 
@@ -216,8 +225,14 @@ class _TenantBM25Index:
                 self.doc_term_freqs[term] -= 1
                 if self.doc_term_freqs[term] <= 0:
                     self.doc_term_freqs.pop(term, None)
+            postings = self.inverted_index.get(term)
+            if postings is not None:
+                postings.pop(chunk_id, None)
+                if not postings:
+                    self.inverted_index.pop(term, None)
 
-        self.doc_lengths.pop(chunk_id, None)
+        removed_len = self.doc_lengths.pop(chunk_id, 0)
+        self._total_doc_length = max(0, self._total_doc_length - removed_len)
         self.documents.pop(chunk_id, None)
         self._recompute_avgdl()
         return True
@@ -226,43 +241,90 @@ class _TenantBM25Index:
         if not self.doc_lengths:
             self.avgdl = 0.0
         else:
-            self.avgdl = sum(self.doc_lengths.values()) / len(self.doc_lengths)
+            self.avgdl = self._total_doc_length / len(self.doc_lengths)
 
-    def score(self, query_tokens: list[str]) -> list[tuple[UUID, float]]:
-        """Compute BM25 scores across all indexed documents for the given query tokens."""
+    @staticmethod
+    def _matches_filters(doc_info: dict[str, Any], filters: dict[str, Any]) -> bool:
+        meta = doc_info.get("metadata") or {}
+        source_types = filters.get("source_types")
+        if source_types is not None:
+            if not source_types or meta.get("source_type") not in set(str(s) for s in source_types):
+                return False
+
+        date_range = filters.get("date_range")
+        if isinstance(date_range, dict):
+            raw_created = meta.get("created_at")
+            if not raw_created:
+                return False
+            try:
+                created_dt = raw_created if isinstance(raw_created, datetime) else datetime.fromisoformat(str(raw_created).replace("Z", "+00:00"))
+                start_dt = date_range.get("start")
+                end_dt = date_range.get("end")
+                if start_dt is not None:
+                    s_dt = start_dt if isinstance(start_dt, datetime) else datetime.fromisoformat(str(start_dt).replace("Z", "+00:00"))
+                    if created_dt < s_dt:
+                        return False
+                if end_dt is not None:
+                    e_dt = end_dt if isinstance(end_dt, datetime) else datetime.fromisoformat(str(end_dt).replace("Z", "+00:00"))
+                    if created_dt > e_dt:
+                        return False
+            except Exception:
+                return False
+
+        metadata_eq = filters.get("metadata_eq")
+        if isinstance(metadata_eq, dict):
+            for k, v in metadata_eq.items():
+                if str(meta.get(k)) != str(v):
+                    return False
+
+        metadata_contains = filters.get("metadata_contains")
+        if isinstance(metadata_contains, dict):
+            for k, v in metadata_contains.items():
+                if str(v).lower() not in str(meta.get(k, "")).lower():
+                    return False
+
+        return True
+
+    def score(
+        self,
+        query_tokens: list[str],
+        document_ids: set[UUID] | None = None,
+        filters: dict[str, Any] | None = None,
+    ) -> list[tuple[UUID, float]]:
+        """Compute BM25 scores across matching posting-list candidates for unique query tokens."""
         N = len(self.documents)
         if N == 0 or not query_tokens:
             return []
+        if document_ids is not None and len(document_ids) == 0:
+            return []
 
-        # Compute IDF for each query term
+        unique_tokens = list(dict.fromkeys(query_tokens))
         idfs: dict[str, float] = {}
-        for term in set(query_tokens):
+        candidate_scores: dict[UUID, float] = {}
+        avgdl = max(self.avgdl, 1e-6)
+
+        for term in unique_tokens:
+            postings = self.inverted_index.get(term)
+            if not postings:
+                continue
             df = self.doc_term_freqs.get(term, 0)
-            # Okapi BM25 IDF formula with +0.5 smoothing
-            idf = math.log((N - df + 0.5) / (df + 0.5) + 1.0)
-            idfs[term] = max(idf, 0.0)
+            idf = max(math.log((N - df + 0.5) / (df + 0.5) + 1.0), 0.0)
+            if idf == 0.0:
+                continue
+            idfs[term] = idf
 
-        scores: list[tuple[UUID, float]] = []
-        for chunk_id, doc_info in self.documents.items():
-            counts = self.doc_term_counts[chunk_id]
-            doc_len = self.doc_lengths[chunk_id]
-            score = 0.0
-
-            for term in query_tokens:
-                if term not in counts:
+            for chunk_id, tf in postings.items():
+                doc_info = self.documents[chunk_id]
+                if document_ids is not None and doc_info["document_id"] not in document_ids:
                     continue
-                tf = counts[term]
-                idf = idfs.get(term, 0.0)
-                # Okapi BM25 TF weight
+                if filters and not self._matches_filters(doc_info, filters):
+                    continue
+                doc_len = self.doc_lengths[chunk_id]
                 numerator = tf * (self.k1 + 1.0)
-                denominator = tf + self.k1 * (
-                    1.0 - self.b + self.b * (doc_len / max(self.avgdl, 1e-6))
-                )
-                score += idf * (numerator / denominator)
+                denominator = tf + self.k1 * (1.0 - self.b + self.b * (doc_len / avgdl))
+                candidate_scores[chunk_id] = candidate_scores.get(chunk_id, 0.0) + idf * (numerator / denominator)
 
-            if score > 0.0:
-                scores.append((chunk_id, score))
-
+        scores = [(cid, sc) for cid, sc in candidate_scores.items() if sc > 0.0]
         scores.sort(key=lambda x: x[1], reverse=True)
         return scores
 
@@ -336,11 +398,37 @@ class BM25SparseSearchProvider(BaseSparseSearchProvider):
         for chunk in chunks:
             if str(chunk.tenant_id) != str(tenant_id):
                 continue
+            doc_obj = getattr(chunk, "document", None)
+            extra_meta: dict[str, Any] = {}
+            chunk_meta = getattr(chunk, "metadata_json", None)
+            if isinstance(chunk_meta, dict):
+                extra_meta.update(chunk_meta)
+            if doc_obj is not None:
+                user_meta = getattr(doc_obj, "user_metadata", None)
+                if isinstance(user_meta, dict):
+                    extra_meta.update(user_meta)
+                if getattr(doc_obj, "source_type", None):
+                    raw_st = doc_obj.source_type
+                    extra_meta["source_type"] = raw_st.value if hasattr(raw_st, "value") else str(raw_st)
+                if getattr(doc_obj, "created_at", None):
+                    extra_meta["created_at"] = doc_obj.created_at.isoformat() if hasattr(doc_obj.created_at, "isoformat") else str(doc_obj.created_at)
+                if getattr(doc_obj, "filename", None):
+                    extra_meta["title"] = doc_obj.filename
+                if getattr(doc_obj, "source_url", None):
+                    extra_meta["source_url"] = doc_obj.source_url
+            elif getattr(chunk, "created_at", None):
+                extra_meta["created_at"] = chunk.created_at.isoformat() if hasattr(chunk.created_at, "isoformat") else str(chunk.created_at)
+
             metadata = {
+                **extra_meta,
                 "chunk_index": getattr(chunk, "chunk_index", 0),
                 "strategy_used": getattr(chunk, "strategy_used", "unknown"),
                 "token_count": getattr(chunk, "token_count", 0),
             }
+            if getattr(chunk, "page_numbers", None) is not None:
+                metadata["page_numbers"] = chunk.page_numbers
+            if getattr(chunk, "section_path", None) is not None:
+                metadata["section_path"] = chunk.section_path
             idx.add_document(
                 chunk_id=chunk.id,
                 document_id=chunk.document_id,
@@ -360,7 +448,12 @@ class BM25SparseSearchProvider(BaseSparseSearchProvider):
         return indexed_count
 
     async def search_keywords(
-        self, tenant_id: str, query: str, limit: int = 50
+        self,
+        tenant_id: str,
+        query: str,
+        limit: int = 50,
+        document_ids: set[UUID] | None = None,
+        filters: dict[str, Any] | None = None,
     ) -> list[CandidatePointDTO]:
         """Execute BM25 keyword matching for a tenant namespace."""
         if tenant_id not in self._indices:
@@ -376,7 +469,7 @@ class BM25SparseSearchProvider(BaseSparseSearchProvider):
         if not query_tokens:
             return []
 
-        scored_pairs = idx.score(query_tokens)
+        scored_pairs = idx.score(query_tokens, document_ids=document_ids, filters=filters)
         top_pairs = scored_pairs[:limit]
 
         candidates: list[CandidatePointDTO] = []

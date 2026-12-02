@@ -10,6 +10,7 @@ to avoid asyncpg "another operation is in progress" errors during streaming.
 """
 import asyncio
 from typing import Any
+import weakref
 
 from structlog import get_logger
 
@@ -28,21 +29,31 @@ class SparseIndexManager:
         redis: Any | None = None,
     ):
         self.sparse_provider = sparse_provider
-        self.redis = redis if redis is not None else get_redis_client()
-        self._tenant_locks: dict[str, asyncio.Lock] = {}
-        self._lock_table_guard: asyncio.Lock | None = None
+        self._redis = redis
+        self._loop_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]] = weakref.WeakKeyDictionary()
+        self._fallback_locks: dict[str, asyncio.Lock] = {}
 
-    def _get_guard(self) -> asyncio.Lock:
-        if self._lock_table_guard is None:
-            self._lock_table_guard = asyncio.Lock()
-        return self._lock_table_guard
+    @property
+    def redis(self) -> Any:
+        """Resolve explicitly injected Redis client or current event-loop client."""
+        return self._redis if self._redis is not None else get_redis_client()
+
+    @redis.setter
+    def redis(self, value: Any | None) -> None:
+        self._redis = value
 
     async def _get_tenant_lock(self, tenant_id: str) -> asyncio.Lock:
-        guard = self._get_guard()
-        async with guard:
-            if tenant_id not in self._tenant_locks:
-                self._tenant_locks[tenant_id] = asyncio.Lock()
-            return self._tenant_locks[tenant_id]
+        try:
+            loop = asyncio.get_running_loop()
+            locks_map = self._loop_locks.setdefault(loop, {})
+        except RuntimeError:
+            locks_map = self._fallback_locks
+
+        lock = locks_map.get(tenant_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            locks_map[tenant_id] = lock
+        return lock
 
     def _make_chunk_repository(self, session):
         """Create a fresh chunk repository bound to the given isolated session."""
@@ -101,12 +112,15 @@ class SparseIndexManager:
 
         current_ver = 1
         if self.redis:
+            ver_key = f"raguard:bm25:version:{tenant_id}"
             try:
-                ver_str = await self.redis.get(f"raguard:bm25:version:{tenant_id}")
-                if ver_str is None:
-                    await self.redis.set(f"raguard:bm25:version:{tenant_id}", 1)
-                    current_ver = 1
-                else:
+                try:
+                    await self.redis.set(ver_key, 1, nx=True)
+                except TypeError:
+                    if await self.redis.get(ver_key) is None:
+                        await self.redis.set(ver_key, 1)
+                ver_str = await self.redis.get(ver_key)
+                if ver_str is not None:
                     current_ver = int(ver_str)
             except Exception as exc:
                 logger.warning(
@@ -140,19 +154,21 @@ class SparseIndexManager:
 
     async def invalidate_index(self, tenant_id: str) -> int:
         """Clear local index and increment the shared Redis version counter for the tenant."""
-        self.clear_index(tenant_id)
-        new_ver = 1
-        if self.redis:
-            try:
-                new_ver = await self.redis.incr(f"raguard:bm25:version:{tenant_id}")
-            except Exception as exc:
-                logger.warning(
-                    "Redis BM25 version increment failed on invalidation",
-                    tenant_id=tenant_id,
-                    error=str(exc),
-                )
-        logger.info("Invalidated BM25 sparse index version for tenant", tenant_id=tenant_id, new_version=new_ver)
-        return new_ver
+        lock = await self._get_tenant_lock(tenant_id)
+        async with lock:
+            self.clear_index(tenant_id)
+            new_ver = 1
+            if self.redis:
+                try:
+                    new_ver = await self.redis.incr(f"raguard:bm25:version:{tenant_id}")
+                except Exception as exc:
+                    logger.warning(
+                        "Redis BM25 version increment failed on invalidation",
+                        tenant_id=tenant_id,
+                        error=str(exc),
+                    )
+            logger.info("Invalidated BM25 sparse index version for tenant", tenant_id=tenant_id, new_version=new_ver)
+            return new_ver
 
     def clear_index(self, tenant_id: str) -> None:
         """Remove the tenant's index from memory."""

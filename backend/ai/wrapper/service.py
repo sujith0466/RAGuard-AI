@@ -130,15 +130,18 @@ class AIWrapperService:
             if settings_obj and not settings_obj.settings_json.get("ai_enabled", True):
                 raise WorkspaceValidationError("AI features disabled for this workspace.")
 
-            # Member check
+            # Active member check (P3-N07)
+            from backend.models.entities.workspace_member import MemberStatus
             member = await session.execute(
                 select(WorkspaceMember.id).where(
                     WorkspaceMember.workspace_id == req.workspace_id,
                     WorkspaceMember.user_id == user_id,
-                )
+                    WorkspaceMember.is_deleted.is_(False),
+                    WorkspaceMember.status == MemberStatus.ACTIVE.value,
+                ).limit(1)
             )
             if not member.scalar_one_or_none():
-                raise WorkspaceValidationError("User is not a member of this workspace.")
+                raise WorkspaceValidationError("User is not an active member of this workspace.")
 
             # Ready KB Check
             docs = await session.execute(
@@ -274,6 +277,7 @@ class AIWrapperService:
                                 tenant_id=str(getattr(c, "tenant_id", request.tenant_id)),
                                 content=getattr(c, "content", ""),
                                 rrf_score=float(getattr(c, "score", 0.0) or 0.0),
+                                normalized_relevance_score=getattr(c, "normalized_relevance_score", None),
                                 final_rank=int(getattr(c, "rank", 1) or 1),
                                 metadata=getattr(c, "metadata", {}) or {},
                             )
