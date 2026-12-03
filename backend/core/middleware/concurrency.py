@@ -40,7 +40,7 @@ class SSEConcurrencyLimiterMiddleware(BaseHTTPMiddleware):
 
     def _is_sse_request(self, request: Request) -> bool:
         path = request.url.path
-        if path.endswith("/stream") or "/stream" in path:
+        if path.endswith("/stream") or "/stream" in path or path.endswith("/chat/export"):
             return True
         accept = request.headers.get("accept", "")
         return "text/event-stream" in accept

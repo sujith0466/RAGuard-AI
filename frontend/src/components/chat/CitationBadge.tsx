@@ -10,20 +10,32 @@ interface CitationBadgeProps {
     document_name?: string
     excerpt: string
   }
+  messageId?: string
+  onBeforeScroll?: () => void
 }
 
-export function CitationBadge({ citation }: CitationBadgeProps) {
+export function CitationBadge({ citation, messageId, onBeforeScroll }: CitationBadgeProps) {
+  const targetId = messageId ? `cite-${messageId}-${citation.citation_index}` : `cite-${citation.citation_index}`
+
   const handleClick = (e: React.MouseEvent) => {
     e.preventDefault()
-    document.getElementById(`cite-${citation.citation_index}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    
-    // Highlight effect
-    const el = document.getElementById(`cite-${citation.citation_index}`)
-    if (el) {
-      el.classList.add('ring-2', 'ring-primary', 'border-primary')
-      setTimeout(() => {
-        el.classList.remove('ring-2', 'ring-primary', 'border-primary')
-      }, 2000)
+    onBeforeScroll?.()
+    const scrollAndHighlight = () => {
+      const el = document.getElementById(targetId)
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+
+      // Highlight effect
+      if (el) {
+        el.classList.add('ring-2', 'ring-primary', 'border-primary')
+        setTimeout(() => {
+          el.classList.remove('ring-2', 'ring-primary', 'border-primary')
+        }, 2000)
+      }
+    }
+    if (document.getElementById(targetId)) {
+      scrollAndHighlight()
+    } else {
+      requestAnimationFrame(scrollAndHighlight)
     }
   }
 
@@ -37,7 +49,7 @@ export function CitationBadge({ citation }: CitationBadgeProps) {
             type="button"
             onClick={handleClick}
             aria-label={`Citation [${citation.citation_index}]: ${displayName}`}
-            className="inline-flex items-center justify-center font-mono text-[10px] font-semibold px-1.5 py-0.5 mx-0.5 rounded bg-primary/10 hover:bg-primary/20 text-primary border border-primary/20 hover:border-primary/40 transition-all duration-150 align-baseline cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+            className="inline-flex items-center justify-center font-mono text-[9.5px] leading-none font-medium px-1 py-[1px] mx-[1.5px] rounded-sm bg-primary/10 hover:bg-primary/20 text-primary border border-primary/15 hover:border-primary/35 transition-colors duration-150 align-baseline cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-primary"
           >
             [{citation.citation_index}]
           </button>

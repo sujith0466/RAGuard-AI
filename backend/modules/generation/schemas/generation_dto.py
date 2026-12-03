@@ -132,6 +132,7 @@ class GenerationRequestDTOv2(BaseModel):
         default=None, description="Workspace UUID for quota and policy attribution"
     )
     max_answer_tokens: int = Field(default=1024, ge=64, le=4096)
+    model: str | None = Field(default=None, description="Optional preferred model override")
     temperature: float = Field(
         default=0.1,
         ge=0.0,

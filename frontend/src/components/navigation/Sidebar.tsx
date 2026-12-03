@@ -334,7 +334,7 @@ function ChatGroup({
   sessions: ChatSession[]
   location: ReturnType<typeof useLocation>
   onDelete: (id: string) => Promise<void>
-  onUpdate: (id: string, updates: Partial<ChatSession>) => Promise<void>
+  onUpdate: (id: string, updates: Partial<ChatSession>) => Promise<boolean | void>
   onArchive: (id: string) => Promise<void>
   onRestore: (id: string) => Promise<void>
 }) {
@@ -371,7 +371,7 @@ function ChatItem({
   session: ChatSession
   location: ReturnType<typeof useLocation>
   onDelete: (id: string) => Promise<void>
-  onUpdate: (id: string, updates: Partial<ChatSession>) => Promise<void>
+  onUpdate: (id: string, updates: Partial<ChatSession>) => Promise<boolean | void>
   onArchive: (id: string) => Promise<void>
   onRestore: (id: string) => Promise<void>
 }) {

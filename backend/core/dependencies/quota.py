@@ -62,36 +62,15 @@ async def _run_quota_guard(
     session: AsyncSession,
     est_tokens: int | None = None,
 ) -> None:
-        target_ws_id = workspace_id
-        if target_ws_id is None:
-            # Fallback resolution from user context
-            user_ws = getattr(current_user, "workspace_id", None)
-            if user_ws:
-                if isinstance(user_ws, uuid.UUID):
-                    target_ws_id = user_ws
-                else:
-                    try:
-                        target_ws_id = uuid.UUID(str(user_ws))
-                    except (ValueError, TypeError):
-                        pass
-
-        if target_ws_id is None and current_user.tenant_id:
-            try:
-                target_ws_id = uuid.UUID(str(current_user.tenant_id))
-            except (ValueError, TypeError):
-                pass
-
-        # If target workspace is known, verify authorization
-        if target_ws_id is not None:
-            await get_workspace_member_or_raise(target_ws_id, current_user, session)
-
-        # Compute defensible dynamic preflight token estimate from request body if available
+        # Parse request body once for workspace_id fallback and dynamic token estimate
+        payload: dict[str, Any] | None = None
         dynamic_tokens = 0
         try:
             body_bytes = await request.body()
             if body_bytes:
-                payload = json.loads(body_bytes)
-                if isinstance(payload, dict):
+                parsed = json.loads(body_bytes)
+                if isinstance(parsed, dict):
+                    payload = parsed
                     if "max_answer_tokens" in payload:
                         mat = payload.get("max_answer_tokens")
                         if not isinstance(mat, int) or mat <= 0:
@@ -119,6 +98,68 @@ async def _run_quota_guard(
             raise
         except Exception as parse_err:
             logger.debug("Could not parse request body for dynamic quota estimate", error=str(parse_err))
+
+        target_ws_id = workspace_id
+        body_ws_id: uuid.UUID | None = None
+        if payload and payload.get("workspace_id") is not None:
+            try:
+                body_ws_id = uuid.UUID(str(payload["workspace_id"]))
+            except (ValueError, TypeError):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Invalid workspace_id in request body.",
+                )
+
+        # For chat session routes (e.g. /chat/sessions/{session_id}/stream), resolve authoritative session tenant first
+        path_params = getattr(request, "path_params", None)
+        if target_ws_id is None and isinstance(path_params, dict) and path_params.get("session_id"):
+            try:
+                from sqlalchemy import select
+                from backend.modules.chat.models.chat_session import ChatSession
+
+                sess_res = await session.execute(
+                    select(ChatSession.tenant_id).where(
+                        ChatSession.id == str(path_params["session_id"]),
+                        ChatSession.user_id == str(current_user.id),
+                    ).limit(1)
+                )
+                sess_tenant = sess_res.scalar_one_or_none()
+                if sess_tenant:
+                    target_ws_id = uuid.UUID(str(sess_tenant))
+            except (ValueError, TypeError):
+                pass
+            except Exception as sess_err:
+                logger.debug("Could not resolve session workspace for quota guard", error=str(sess_err))
+
+        if target_ws_id is None and body_ws_id is not None:
+            target_ws_id = body_ws_id
+        elif target_ws_id is not None and body_ws_id is not None and target_ws_id != body_ws_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Requested workspace does not match session workspace.",
+            )
+
+        if target_ws_id is None:
+            # Fallback resolution from user context
+            user_ws = getattr(current_user, "workspace_id", None)
+            if user_ws:
+                if isinstance(user_ws, uuid.UUID):
+                    target_ws_id = user_ws
+                else:
+                    try:
+                        target_ws_id = uuid.UUID(str(user_ws))
+                    except (ValueError, TypeError):
+                        pass
+
+        if target_ws_id is None and current_user.tenant_id:
+            try:
+                target_ws_id = uuid.UUID(str(current_user.tenant_id))
+            except (ValueError, TypeError):
+                pass
+
+        # If target workspace is known, verify authorization
+        if target_ws_id is not None:
+            await get_workspace_member_or_raise(target_ws_id, current_user, session)
 
         if est_tokens is not None and est_tokens > 0:
             resolved_estimate = max(est_tokens, dynamic_tokens) if dynamic_tokens > 0 else est_tokens

@@ -46,9 +46,13 @@ class GroundedGenerationService:
     - If is_fully_grounded=False, the caller (Retry/Reflection engine) must flag for review.
     """
 
-    def __init__(self, citation_extractor: CitationExtractor, llm_provider=None):
+    def __init__(self, citation_extractor: CitationExtractor, llm_provider=None, prompt_guard=None):
         self.citation_extractor = citation_extractor
         self.llm_provider = llm_provider
+        if prompt_guard is None:
+            from backend.modules.generation.services.prompt_guard import PromptGuard
+            prompt_guard = PromptGuard()
+        self.prompt_guard = prompt_guard
 
     def generate(self, request: GenerationRequestDTO) -> GroundedAnswerDTO:
         """Generate a grounded answer from evidence chunks.
@@ -57,6 +61,12 @@ class GroundedGenerationService:
         Otherwise, a structured deterministic mock answer is produced for testing.
         """
         start_time = time.perf_counter()
+        if self.prompt_guard.scan_for_injection(request.query):
+            from backend.modules.security.middleware.evaluators import PolicyViolationError
+            raise PolicyViolationError(
+                "Prompt injection or jailbreak attempt detected in query.",
+                violation_type="prompt_injection",
+            )
         evidence_chunks = request.evidence_chunks
         if not evidence_chunks:
             logger.warning(
@@ -70,7 +80,15 @@ class GroundedGenerationService:
                 evidence_used_count=0,
             )
 
-        evidence_block = _build_evidence_block(evidence_chunks)
+        evidence_block, safe_chunks = self.prompt_guard.sanitize_and_format_evidence(evidence_chunks)
+        if not safe_chunks:
+            return GroundedAnswerDTO(
+                answer_text="All provided evidence chunks failed security guardrail checks.",
+                citations=[],
+                is_fully_grounded=False,
+                correlation_id=request.correlation_id,
+                evidence_used_count=0,
+            )
         model_name = getattr(self.llm_provider, "model_name", "unknown_provider_model")
 
         with trace_generation(
@@ -89,7 +107,7 @@ class GroundedGenerationService:
                 # Deterministic mock: use first complete sentence from each evidence chunk
                 # so citation markers follow cleanly after each period (no mid-sentence truncation).
                 parts = []
-                for i, chunk in enumerate(evidence_chunks[:3], start=1):
+                for i, chunk in enumerate(safe_chunks[:3], start=1):
                     content = chunk.get("content", "")
                     # Extract first complete sentence (up to first '. ')
                     period_pos = content.find(". ")
@@ -127,6 +145,6 @@ class GroundedGenerationService:
                 citations=citations,
                 is_fully_grounded=is_grounded,
                 correlation_id=request.correlation_id,
-                evidence_used_count=len(evidence_chunks),
+                evidence_used_count=len(safe_chunks),
                 ttft_ms=ttft_ms,
             )

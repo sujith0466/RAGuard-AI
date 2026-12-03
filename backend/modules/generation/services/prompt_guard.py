@@ -78,7 +78,7 @@ def escape_evidence_delimiters(content: str) -> str:
     if not content:
         return ""
     escaped = re.sub(
-        r"</evidence_chunk\s*>",
+        r"</evidence_chunk(?:\s+[^>]*)?>",
         "&lt;/evidence_chunk&gt;",
         content,
         flags=re.IGNORECASE,

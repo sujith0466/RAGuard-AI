@@ -49,6 +49,7 @@ class ChatRequestDTO(BaseModel):
     stream: bool = Field(default=True, description="Whether to stream the response")
     max_answer_tokens: int = Field(default=1024)
     workspace_id: uuid.UUID | None = Field(default=None, description="Optional workspace identifier")
+    idempotency_key: str | None = Field(default=None, max_length=128, description="Optional client idempotency key")
 
 class ChatMessageFeedbackDTO(BaseModel):
     rating: Literal["like", "dislike"] | None = Field(

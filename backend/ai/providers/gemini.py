@@ -19,6 +19,21 @@ from ..interfaces.llm_provider import LLMProvider, LLMRequest, LLMResponse
 logger = structlog.get_logger(__name__)
 
 
+def _classify_gemini_status(exc: Exception) -> int | None:
+    """Map Gemini/gRPC exceptions to HTTP-equivalent status codes for retry logic."""
+    name = type(exc).__name__.lower()
+    msg = str(exc).lower()
+    if "resourceexhausted" in name or "429" in msg or "quota" in msg or "rate limit" in msg or "rate_limit" in msg:
+        return 429
+    if "serviceunavailable" in name or "503" in msg or "unavailable" in msg:
+        return 503
+    if "deadlineexceeded" in name or "timeout" in msg or "504" in msg:
+        return 504
+    if "internal" in name or "500" in msg:
+        return 500
+    return None
+
+
 class GeminiProvider(LLMProvider):
     """Google Gemini implementation of LLMProvider.
 
@@ -32,25 +47,36 @@ class GeminiProvider(LLMProvider):
         self._settings = settings.gemini
         self._primary_model_name = settings.gemini.model
         self._lite_model_name = settings.gemini.lite_model
+        self.last_usage: dict[str, int] | None = None
+        self.last_model_used: str | None = None
 
-    def _get_model(self, use_lite: bool = False) -> genai.GenerativeModel:
-        model_name = self._lite_model_name if use_lite else self._primary_model_name
-        return genai.GenerativeModel(
-            model_name=model_name,
-            generation_config=genai.GenerationConfig(
+    def _get_model(
+        self,
+        use_lite: bool = False,
+        system_instruction: str | None = None,
+        model_override: str | None = None,
+    ) -> genai.GenerativeModel:
+        model_name = (
+            model_override.strip()
+            if model_override and model_override.strip()
+            else (self._lite_model_name if use_lite else self._primary_model_name)
+        )
+        kwargs: dict[str, Any] = {
+            "model_name": model_name,
+            "generation_config": genai.GenerationConfig(
                 temperature=self._settings.temperature,
                 max_output_tokens=self._settings.max_output_tokens,
             ),
-        )
+        }
+        if system_instruction:
+            kwargs["system_instruction"] = system_instruction
+        return genai.GenerativeModel(**kwargs)
 
     def _build_contents(self, request: LLMRequest) -> Any:
         if not request.conversation_history:
-            if request.system_instruction:
-                return f"{request.system_instruction}\n\n{request.prompt}"
             return request.prompt
 
         raw_turns: list[dict[str, str]] = []
-        first_user_injected = False
         for turn in request.conversation_history:
             if not isinstance(turn, dict):
                 continue
@@ -58,16 +84,9 @@ class GeminiProvider(LLMProvider):
             content = turn.get("content") or turn.get("message")
             if role in ("user", "assistant") and content and isinstance(content, str) and content.strip():
                 gemini_role = "user" if role == "user" else "model"
-                turn_text = content.strip()
-                if not first_user_injected and gemini_role == "user" and request.system_instruction:
-                    turn_text = f"{request.system_instruction}\n\n{turn_text}"
-                    first_user_injected = True
-                raw_turns.append({"role": gemini_role, "text": turn_text})
+                raw_turns.append({"role": gemini_role, "text": content.strip()})
 
-        current_prompt = request.prompt
-        if not first_user_injected and request.system_instruction:
-            current_prompt = f"{request.system_instruction}\n\n{current_prompt}"
-        raw_turns.append({"role": "user", "text": current_prompt})
+        raw_turns.append({"role": "user", "text": request.prompt})
 
         # CHAT-006: Merge consecutive same-role turns so roles strictly alternate
         contents: list[dict[str, Any]] = []
@@ -89,23 +108,38 @@ class GeminiProvider(LLMProvider):
         Raises:
             LLMProviderException: On any API error or timeout.
         """
-        model = self._get_model(use_lite=request.use_lite_model)
+        model_override = getattr(request, "model", None)
+        model = self._get_model(
+            use_lite=request.use_lite_model,
+            system_instruction=request.system_instruction,
+            model_override=model_override,
+        )
         model_name = (
-            self._lite_model_name
-            if request.use_lite_model
-            else self._primary_model_name
+            model_override.strip()
+            if model_override and model_override.strip()
+            else (self._lite_model_name if request.use_lite_model else self._primary_model_name)
         )
 
         generation_config = genai.GenerationConfig(
-            temperature=request.temperature or self._settings.temperature,
-            max_output_tokens=request.max_output_tokens
-            or self._settings.max_output_tokens,
+            temperature=(
+                request.temperature
+                if request.temperature is not None
+                else self._settings.temperature
+            ),
+            max_output_tokens=(
+                request.max_output_tokens
+                if request.max_output_tokens is not None
+                else self._settings.max_output_tokens
+            ),
         )
 
         contents = self._build_contents(request)
 
         try:
-            response = model.generate_content(
+            import asyncio
+
+            response = await asyncio.to_thread(
+                model.generate_content,
                 contents=contents,
                 generation_config=generation_config,
                 request_options={"timeout": self._settings.request_timeout},
@@ -113,8 +147,9 @@ class GeminiProvider(LLMProvider):
         except Exception as exc:
             logger.error("Gemini API error", error=str(exc), model=model_name)
             raise LLMProviderException(
-                message=f"Gemini provider error: {exc}",
+                message="Gemini provider generation failed.",
                 detail={"model": model_name},
+                status_code=_classify_gemini_status(exc),
             ) from exc
 
         text = response.text or ""
@@ -142,8 +177,32 @@ class GeminiProvider(LLMProvider):
         import asyncio
         import threading
 
-        model = self._get_model(use_lite=request.use_lite_model)
+        self.last_usage = None
+        model_override = getattr(request, "model", None)
+        resolved_model = (
+            model_override.strip()
+            if model_override and model_override.strip()
+            else (self._lite_model_name if request.use_lite_model else self._primary_model_name)
+        )
+        self.last_model_used = resolved_model
+        model = self._get_model(
+            use_lite=request.use_lite_model,
+            system_instruction=request.system_instruction,
+            model_override=model_override,
+        )
         contents = self._build_contents(request)
+        generation_config = genai.GenerationConfig(
+            temperature=(
+                request.temperature
+                if request.temperature is not None
+                else self._settings.temperature
+            ),
+            max_output_tokens=(
+                request.max_output_tokens
+                if request.max_output_tokens is not None
+                else self._settings.max_output_tokens
+            ),
+        )
 
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[str | Exception | None] = asyncio.Queue()
@@ -154,10 +213,21 @@ class GeminiProvider(LLMProvider):
         def _run_sync() -> None:
             """Synchronous worker: calls Gemini SDK and drains the iterator."""
             try:
-                response = model.generate_content(contents=contents, stream=True)
+                response = model.generate_content(
+                    contents=contents,
+                    generation_config=generation_config,
+                    request_options={"timeout": self._settings.request_timeout},
+                    stream=True,
+                )
                 for chunk in response:
                     if cancel_flag.is_set():
                         break
+                    usage = getattr(chunk, "usage_metadata", None)
+                    if usage:
+                        self.last_usage = {
+                            "prompt_tokens": int(getattr(usage, "prompt_token_count", 0) or 0),
+                            "completion_tokens": int(getattr(usage, "candidates_token_count", 0) or 0),
+                        }
                     if chunk.text:
                         loop.call_soon_threadsafe(queue.put_nowait, chunk.text)
             except Exception as exc:
@@ -174,7 +244,8 @@ class GeminiProvider(LLMProvider):
                 if isinstance(item, Exception):
                     logger.error("Gemini streaming error", error=str(item))
                     raise LLMProviderException(
-                        message=f"Gemini streaming error: {item}"
+                        message="Gemini provider streaming failed.",
+                        status_code=_classify_gemini_status(item),
                     ) from item
                 yield item  # str token chunk
 
@@ -195,8 +266,11 @@ class GeminiProvider(LLMProvider):
     async def health_check(self) -> bool:
         """Verify Gemini API connectivity with a minimal token generation call."""
         try:
+            import asyncio
+
             model = self._get_model(use_lite=True)
-            response = model.generate_content(
+            response = await asyncio.to_thread(
+                model.generate_content,
                 contents="ping",
                 generation_config=genai.GenerationConfig(max_output_tokens=5),
                 request_options={"timeout": 10},

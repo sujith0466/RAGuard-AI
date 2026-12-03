@@ -31,9 +31,22 @@ logger = structlog.get_logger(__name__)
 router = APIRouter()
 _extractor = CitationExtractor()
 _prompt_guard = PromptGuard()
-_service = GroundedGenerationService(citation_extractor=_extractor, llm_provider=None)
+
+
+def _get_llm_manager():
+    from backend.ai.api.dependencies import get_llm_manager
+    return get_llm_manager()
+
+
+_service = GroundedGenerationService(
+    citation_extractor=_extractor,
+    llm_provider=None,
+    prompt_guard=_prompt_guard,
+)
 _streaming_service = StreamingGroundedGenerationService(
-    citation_extractor=_extractor, prompt_guard=_prompt_guard
+    citation_extractor=_extractor,
+    prompt_guard=_prompt_guard,
+    llm_provider=_get_llm_manager(),
 )
 _policy_middleware = AIPolicyMiddleware()
 
@@ -261,6 +274,7 @@ async def generate_stream(
                 model_name="default",
                 total_cost_usd=cost_res.total_cost_usd,
                 user_id=user_id,
+                session=session,
             )
         except Exception as q_err:
             logger.warning("Failed to record token usage on generation stream complete", error=str(q_err))

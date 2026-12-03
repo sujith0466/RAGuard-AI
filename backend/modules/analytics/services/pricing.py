@@ -53,9 +53,19 @@ class ModelPricingService:
         "claude-3-sonnet": {"prompt": 3.00, "completion": 15.00},
         "claude-3-haiku": {"prompt": 0.25, "completion": 1.25},
         # Google Gemini
+        "gemini-2.5-flash": {"prompt": 0.15, "completion": 0.60},
+        "google/gemini-2.5-flash": {"prompt": 0.15, "completion": 0.60},
+        "gemini-2.0-flash": {"prompt": 0.10, "completion": 0.40},
+        "google/gemini-2.0-flash-001": {"prompt": 0.10, "completion": 0.40},
+        "gemini-2.0-flash-lite": {"prompt": 0.075, "completion": 0.30},
         "gemini-1.5-pro": {"prompt": 3.50, "completion": 10.50},
         "gemini-1.5-flash": {"prompt": 0.35, "completion": 1.05},
         "gemini-1.0-pro": {"prompt": 0.50, "completion": 1.50},
+        # OpenRouter Meta Llama
+        "llama-3.3-70b-instruct": {"prompt": 0.12, "completion": 0.30},
+        "meta-llama/llama-3.3-70b-instruct": {"prompt": 0.12, "completion": 0.30},
+        "llama-3.1-8b-instruct": {"prompt": 0.05, "completion": 0.08},
+        "meta-llama/llama-3.1-8b-instruct": {"prompt": 0.05, "completion": 0.08},
         # Cohere
         "command-r-plus": {"prompt": 3.00, "completion": 15.00},
         "command-r": {"prompt": 0.50, "completion": 1.50},

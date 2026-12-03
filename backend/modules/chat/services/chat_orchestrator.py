@@ -46,8 +46,8 @@ class ChatOrchestrator:
 
     def __init__(
         self,
-        chat_repo: ChatRepository,
-        ai_wrapper_service: AIWrapperService
+        chat_repo: ChatRepository | None = None,
+        ai_wrapper_service: AIWrapperService | None = None,
     ):
         self.chat_repo = chat_repo
         self.ai_wrapper_service = ai_wrapper_service
@@ -60,7 +60,9 @@ class ChatOrchestrator:
         query: str,
         correlation_id: str,
         workspace_id: uuid.UUID | None = None,
-        last_event_id: str | None = None
+        last_event_id: str | None = None,
+        max_answer_tokens: int | None = None,
+        idempotency_key: str | None = None,
     ) -> AsyncGenerator[str, None]:
         session_maker = get_session_factory()
         started_at = time.perf_counter()
@@ -83,147 +85,41 @@ class ChatOrchestrator:
 
         SSE_ACTIVE_STREAMS.inc()
         stream_chunks_count = 0
-        redis_key = f"raguard:{tenant_id}:sse:{correlation_id}"
+        redis_key = f"raguard:{tenant_id}:{user_id}:{session_id}:sse:{correlation_id}"
+        is_recovering = bool(last_event_id and settings.features.enable_sse_recovery)
+        session_lock_key = f"raguard:lock:chat_session:{session_id}"
+        session_lock_token = str(uuid.uuid4())
+        session_lock_acquired = False
+        user_msg_id: str | None = None
 
-        # 0. SSE Recovery (F8.4)
-        if last_event_id and settings.features.enable_sse_recovery:
-            SSE_RECONNECTS_TOTAL.inc()
-            parts = last_event_id.split(":")
-            if len(parts) != 2 or parts[0] != correlation_id:
-                err = SSEMessageDTO.error(
-                    code="INVALID_CORRELATION",
-                    message="The Last-Event-ID does not match the requested correlation ID.",
-                    correlation_id=correlation_id,
-                    recoverable=False
-                )
-                yield err.to_sse_string()
-                SSE_ACTIVE_STREAMS.dec()
+        async def _release_session_lock() -> None:
+            nonlocal session_lock_acquired
+            if not session_lock_acquired or not redis:
                 return
-
+            session_lock_acquired = False
             try:
-                last_chunk_index = int(parts[1])
-            except ValueError:
-                err = SSEMessageDTO.error(
-                    code="INVALID_CORRELATION",
-                    message="The Last-Event-ID has an invalid chunk index.",
-                    correlation_id=correlation_id,
-                    recoverable=False
+                lua = (
+                    "if redis.call('get', KEYS[1]) == ARGV[1] then "
+                    "return redis.call('del', KEYS[1]) else return 0 end"
                 )
-                yield err.to_sse_string()
-                SSE_ACTIVE_STREAMS.dec()
-                return
-
+                if hasattr(redis, "eval"):
+                    ev_res = redis.eval(lua, 1, session_lock_key, session_lock_token)
+                    if inspect.isawaitable(ev_res):
+                        await ev_res
+                    return
+            except Exception:
+                pass
             try:
-                chunks = await redis.lrange(redis_key, 0, -1)
-            except RedisError as redis_read_err:
-                logger.error(
-                    "Redis error while reading stream replay buffer",
-                    session_id=session_id,
-                    correlation_id=correlation_id,
-                    error=str(redis_read_err),
-                )
-                err = SSEMessageDTO.error(
-                    code="STREAM_EXPIRED",
-                    message="Stream replay buffer unavailable. Please regenerate the request.",
-                    correlation_id=correlation_id,
-                    recoverable=False
-                )
-                yield err.to_sse_string()
-                SSE_ACTIVE_STREAMS.dec()
-                return
-
-            if not chunks:
-                SSE_REDIS_BUFFER_MISSES_TOTAL.inc()
-                err = SSEMessageDTO.error(
-                    code="STREAM_EXPIRED",
-                    message="Stream replay buffer expired. Please regenerate the request.",
-                    correlation_id=correlation_id,
-                    recoverable=False
-                )
-                yield err.to_sse_string()
-                SSE_ACTIVE_STREAMS.dec()
-                return
-
-            parsed_chunks = []
-            is_valid_buffer = True
-            for chunk_bytes in chunks:
-                try:
-                    c_data = json.loads(chunk_bytes)
-                except (json.JSONDecodeError, UnicodeDecodeError, TypeError):
-                    is_valid_buffer = False
-                    break
-
-                if not isinstance(c_data, dict):
-                    is_valid_buffer = False
-                    break
-
-                c_idx = c_data.get("chunk_index")
-                if type(c_idx) is not int or c_idx < 0:
-                    is_valid_buffer = False
-                    break
-
-                ev_type = c_data.get("event_type")
-                if not isinstance(ev_type, str) or ev_type != "chunk":
-                    is_valid_buffer = False
-                    break
-
-                is_fin = c_data.get("is_final")
-                if type(is_fin) is not bool:
-                    is_valid_buffer = False
-                    break
-
-                payload = c_data.get("payload")
-                if not isinstance(payload, dict):
-                    is_valid_buffer = False
-                    break
-
-                try:
-                    chunk_dto = StreamingGenerationChunkDTO.model_validate(payload, strict=True)
-                    if chunk_dto.chunk_index != c_idx or chunk_dto.is_final is not is_fin:
-                        is_valid_buffer = False
-                        break
-                except (ValidationError, TypeError, ValueError):
-                    is_valid_buffer = False
-                    break
-
-                parsed_chunks.append(c_data)
-
-            if is_valid_buffer and parsed_chunks:
-                indices = [c["chunk_index"] for c in parsed_chunks]
-                if indices != list(range(len(parsed_chunks))):
-                    is_valid_buffer = False
-                elif not parsed_chunks[-1].get("is_final", False):
-                    is_valid_buffer = False
-            else:
-                is_valid_buffer = False
-
-            if not is_valid_buffer:
-                SSE_REDIS_BUFFER_MISSES_TOTAL.inc()
-                err = SSEMessageDTO.error(
-                    code="STREAM_EXPIRED",
-                    message="Stream replay buffer incomplete or invalid. Please regenerate the request.",
-                    correlation_id=correlation_id,
-                    recoverable=False
-                )
-                yield err.to_sse_string()
-                SSE_ACTIVE_STREAMS.dec()
-                return
-
-            SSE_REDIS_BUFFER_HITS_TOTAL.inc()
-            for chunk_data in parsed_chunks:
-                if chunk_data["chunk_index"] > last_chunk_index:
-                    dto = SSEMessageDTO(
-                        id=SSEMessageDTO.format_id(correlation_id, chunk_data["chunk_index"]),
-                        event=chunk_data.get("event_type", "chunk"),
-                        data=json.dumps(chunk_data["payload"], separators=(",", ":"), ensure_ascii=False)
-                    )
-                    yield dto.to_sse_string()
-                    SSE_REPLAYED_CHUNKS_TOTAL.inc()
-
-            SSE_ACTIVE_STREAMS.dec()
-            return
-
-        is_recovering = False
+                get_res = redis.get(session_lock_key)
+                current_val = await get_res if inspect.isawaitable(get_res) else get_res
+                if isinstance(current_val, bytes):
+                    current_val = current_val.decode("utf-8", errors="ignore")
+                if current_val == session_lock_token:
+                    del_res = redis.delete(session_lock_key)
+                    if inspect.isawaitable(del_res):
+                        await del_res
+            except Exception:
+                pass
 
         # Determine active workspace from session_id and verify ownership
         from backend.models.entities.workspace_member import MemberStatus, WorkspaceMember
@@ -242,16 +138,6 @@ class ChatOrchestrator:
                 chat_session = session_res.scalar_one_or_none()
                 if inspect.isawaitable(chat_session):
                     chat_session = await chat_session
-
-                try:
-                    from unittest.mock import AsyncMock, MagicMock
-                    if isinstance(chat_session, (MagicMock, AsyncMock)):
-                        if isinstance(getattr(chat_session, "user_id", None), (MagicMock, AsyncMock)):
-                            chat_session.user_id = user_id
-                        if isinstance(getattr(chat_session, "tenant_id", None), (MagicMock, AsyncMock)):
-                            chat_session.tenant_id = str(workspace_id) if workspace_id else (tenant_id or str(uuid.uuid4()))
-                except ImportError:
-                    pass
 
                 if not chat_session:
                     err = SSEMessageDTO.error(
@@ -347,6 +233,208 @@ class ChatOrchestrator:
                 workspace_id = ws_uuid
                 tenant_id = session_workspace
                 tenant_uuid = ws_uuid
+                redis_key = f"raguard:{tenant_id}:{user_id}:{session_id}:sse:{correlation_id}"
+
+                # 0. SSE Recovery (F8.4) — runs ONLY after session ownership & workspace membership are verified
+                if is_recovering:
+                    SSE_RECONNECTS_TOTAL.inc()
+                    parts = last_event_id.split(":")
+                    if len(parts) != 2 or parts[0] != correlation_id:
+                        err = SSEMessageDTO.error(
+                            code="INVALID_CORRELATION",
+                            message="The Last-Event-ID does not match the requested correlation ID.",
+                            correlation_id=correlation_id,
+                            recoverable=False,
+                        )
+                        yield err.to_sse_string()
+                        await _release_session_lock()
+                        SSE_ACTIVE_STREAMS.dec()
+                        return
+
+                    try:
+                        last_chunk_index = int(parts[1])
+                    except ValueError:
+                        err = SSEMessageDTO.error(
+                            code="INVALID_CORRELATION",
+                            message="The Last-Event-ID has an invalid chunk index.",
+                            correlation_id=correlation_id,
+                            recoverable=False,
+                        )
+                        yield err.to_sse_string()
+                        await _release_session_lock()
+                        SSE_ACTIVE_STREAMS.dec()
+                        return
+
+                    if not redis:
+                        SSE_REDIS_BUFFER_MISSES_TOTAL.inc()
+                        err = SSEMessageDTO.error(
+                            code="STREAM_EXPIRED",
+                            message="Stream replay buffer unavailable. Please regenerate the request.",
+                            correlation_id=correlation_id,
+                            recoverable=False,
+                        )
+                        yield err.to_sse_string()
+                        await _release_session_lock()
+                        SSE_ACTIVE_STREAMS.dec()
+                        return
+
+                    try:
+                        chunks = await redis.lrange(redis_key, 0, -1)
+                    except RedisError as redis_read_err:
+                        logger.error(
+                            "Redis error while reading stream replay buffer",
+                            session_id=session_id,
+                            correlation_id=correlation_id,
+                            error=str(redis_read_err),
+                        )
+                        err = SSEMessageDTO.error(
+                            code="STREAM_EXPIRED",
+                            message="Stream replay buffer unavailable. Please regenerate the request.",
+                            correlation_id=correlation_id,
+                            recoverable=False,
+                        )
+                        yield err.to_sse_string()
+                        await _release_session_lock()
+                        SSE_ACTIVE_STREAMS.dec()
+                        return
+
+                    if not chunks:
+                        SSE_REDIS_BUFFER_MISSES_TOTAL.inc()
+                        err = SSEMessageDTO.error(
+                            code="STREAM_EXPIRED",
+                            message="Stream replay buffer expired. Please regenerate the request.",
+                            correlation_id=correlation_id,
+                            recoverable=False,
+                        )
+                        yield err.to_sse_string()
+                        await _release_session_lock()
+                        SSE_ACTIVE_STREAMS.dec()
+                        return
+
+                    parsed_chunks = []
+                    is_valid_buffer = True
+                    for chunk_bytes in chunks:
+                        try:
+                            c_data = json.loads(chunk_bytes)
+                        except (json.JSONDecodeError, UnicodeDecodeError, TypeError):
+                            is_valid_buffer = False
+                            break
+
+                        if not isinstance(c_data, dict):
+                            is_valid_buffer = False
+                            break
+
+                        c_idx = c_data.get("chunk_index")
+                        if type(c_idx) is not int or c_idx < 0:
+                            is_valid_buffer = False
+                            break
+
+                        ev_type = c_data.get("event_type")
+                        if not isinstance(ev_type, str) or ev_type != "chunk":
+                            is_valid_buffer = False
+                            break
+
+                        is_fin = c_data.get("is_final")
+                        if type(is_fin) is not bool:
+                            is_valid_buffer = False
+                            break
+
+                        payload = c_data.get("payload")
+                        if not isinstance(payload, dict):
+                            is_valid_buffer = False
+                            break
+
+                        try:
+                            chunk_dto = StreamingGenerationChunkDTO.model_validate(payload, strict=True)
+                            if chunk_dto.chunk_index != c_idx or chunk_dto.is_final is not is_fin:
+                                is_valid_buffer = False
+                                break
+                        except (ValidationError, TypeError, ValueError):
+                            is_valid_buffer = False
+                            break
+
+                        parsed_chunks.append(c_data)
+
+                    if is_valid_buffer and parsed_chunks:
+                        indices = [c["chunk_index"] for c in parsed_chunks]
+                        if indices != list(range(len(parsed_chunks))):
+                            is_valid_buffer = False
+                        elif not parsed_chunks[-1].get("is_final", False):
+                            is_valid_buffer = False
+                    else:
+                        is_valid_buffer = False
+
+                    if not is_valid_buffer:
+                        SSE_REDIS_BUFFER_MISSES_TOTAL.inc()
+                        err = SSEMessageDTO.error(
+                            code="STREAM_EXPIRED",
+                            message="Stream replay buffer incomplete or invalid. Please regenerate the request.",
+                            correlation_id=correlation_id,
+                            recoverable=False,
+                        )
+                        yield err.to_sse_string()
+                        await _release_session_lock()
+                        SSE_ACTIVE_STREAMS.dec()
+                        return
+
+                    SSE_REDIS_BUFFER_HITS_TOTAL.inc()
+                    for chunk_data in parsed_chunks:
+                        if chunk_data["chunk_index"] > last_chunk_index:
+                            dto = SSEMessageDTO(
+                                id=SSEMessageDTO.format_id(correlation_id, chunk_data["chunk_index"]),
+                                event=chunk_data.get("event_type", "chunk"),
+                                data=json.dumps(chunk_data["payload"], separators=(",", ":"), ensure_ascii=False),
+                            )
+                            yield dto.to_sse_string()
+                            SSE_REPLAYED_CHUNKS_TOTAL.inc()
+
+                    done_dto = SSEMessageDTO(
+                        id=SSEMessageDTO.format_id(correlation_id, len(parsed_chunks)),
+                        event="done",
+                        data="{}",
+                    )
+                    yield done_dto.to_sse_string()
+                    SSE_ACTIVE_STREAMS.dec()
+                    return
+
+                # Acquire per-session lock to serialize concurrent streams on the same session
+                if redis:
+                    try:
+                        set_res = redis.set(session_lock_key, session_lock_token, nx=True, ex=120)
+                        acquired = await set_res if inspect.isawaitable(set_res) else set_res
+                        if acquired is False or acquired is None:
+                            err = SSEMessageDTO.error(
+                                code="CONCURRENT_STREAM",
+                                message="Another response is currently streaming in this session. Please wait.",
+                                correlation_id=correlation_id,
+                                recoverable=True,
+                            )
+                            yield err.to_sse_string()
+                            SSE_ACTIVE_STREAMS.dec()
+                            return
+                        session_lock_acquired = True
+                    except RedisError as lock_err:
+                        logger.warning("Failed to acquire session stream lock; proceeding", error=str(lock_err))
+
+                # Optional idempotency deduplication when idempotency_key is supplied (checked after session lock)
+                if idempotency_key and redis and not is_recovering:
+                    try:
+                        idemp_key = f"raguard:idemp:{tenant_id}:{user_id}:{session_id}:{idempotency_key}"
+                        idemp_res = redis.set(idemp_key, correlation_id, nx=True, ex=300)
+                        idemp_ok = await idemp_res if inspect.isawaitable(idemp_res) else idemp_res
+                        if idemp_ok is False or idemp_ok is None:
+                            err = SSEMessageDTO.error(
+                                code="DUPLICATE_REQUEST",
+                                message="Duplicate request detected for this idempotency key.",
+                                correlation_id=correlation_id,
+                                recoverable=False,
+                            )
+                            yield err.to_sse_string()
+                            await _release_session_lock()
+                            SSE_ACTIVE_STREAMS.dec()
+                            return
+                    except RedisError as idemp_err:
+                        logger.warning("Failed to check idempotency key; proceeding", error=str(idemp_err))
 
                 # 1. Load prior conversation history & save current user message
                 if not is_recovering:
@@ -364,6 +452,9 @@ class ChatOrchestrator:
                             prior_messages = list(reversed(raw_prior_messages))
                             valid_turns = []
                             for msg in prior_messages:
+                                meta = getattr(msg, "metadata_json", None)
+                                if isinstance(meta, dict) and (meta.get("system_message") or meta.get("status") == "ERROR"):
+                                    continue
                                 if msg.role in ("user", "assistant") and msg.message and msg.message.strip():
                                     valid_turns.append({"role": msg.role, "content": msg.message.strip()})
 
@@ -374,6 +465,14 @@ class ChatOrchestrator:
                             for turn in reversed(valid_turns[-10:]):
                                 turn_len = len(turn["content"])
                                 if current_chars + turn_len > char_budget:
+                                    if not budget_turns and char_budget > 0:
+                                        # Truncate oversized latest turn instead of dropping all history
+                                        truncated_turn = {
+                                            "role": turn["role"],
+                                            "content": turn["content"][:char_budget],
+                                        }
+                                        budget_turns.insert(0, truncated_turn)
+                                        current_chars = len(truncated_turn["content"])
                                     break
                                 budget_turns.insert(0, turn)
                                 current_chars += turn_len
@@ -398,7 +497,7 @@ class ChatOrchestrator:
                             )
                             conversation_history = []
 
-                        await repo.add_message(
+                        created_user_msg = await repo.add_message(
                             session_id=session_id,
                             tenant_id=tenant_id,
                             user_id=user_id,
@@ -407,6 +506,9 @@ class ChatOrchestrator:
                                 message=query
                             )
                         )
+                        raw_uid = getattr(created_user_msg, "id", None)
+                        if isinstance(raw_uid, str):
+                            user_msg_id = raw_uid
                     except Exception as e:
                         from fastapi import HTTPException
 
@@ -439,6 +541,7 @@ class ChatOrchestrator:
                             recoverable=False,
                         )
                         yield err.to_sse_string()
+                        await _release_session_lock()
                         SSE_ACTIVE_STREAMS.dec()
                         return
 
@@ -543,6 +646,7 @@ class ChatOrchestrator:
                         )
                     )
                     SSE_ACTIVE_STREAMS.dec()
+                    await _release_session_lock()
                     return
 
                 # 1.6 Fetch user AI preferences (temperature, custom prompt, default model)
@@ -557,9 +661,14 @@ class ChatOrchestrator:
                 except Exception as pref_err:
                     logger.warning("Could not read user AI preferences; defaulting", error=str(pref_err))
 
+        except (asyncio.CancelledError, GeneratorExit):
+            await _release_session_lock()
+            SSE_ACTIVE_STREAMS.dec()
+            raise
         except Exception as e:
             import logging
             logging.error(f"Failed to resolve and verify session workspace: {e}")
+            await _release_session_lock()
             err = SSEMessageDTO.error(
                 code="INTERNAL_ERROR",
                 message="Failed to resolve active workspace.",
@@ -579,17 +688,21 @@ class ChatOrchestrator:
             conversation_history=conversation_history,
             stream=True,
             model=user_ai_prefs.get("default_model"),
+            max_answer_tokens=max_answer_tokens if max_answer_tokens is not None else 1024,
             temperature=user_ai_prefs.get("temperature"),
             custom_system_prompt=user_ai_prefs.get("system_prompt"),
         )
 
         full_assistant_text = ""
-        final_citations = []
+        final_citations: list[dict[str, Any]] = []
+        seen_citation_indices: set[int] = set()
         final_wrapper_metadata = {}
         is_grounded = False
         reliability_score = 0.0
         is_interrupted = False
         terminal_error = None
+        llm_invoked = False
+        workspace_validation_rejected = False
         ttft_recorded = False
         buffer_enabled = bool(settings.features.enable_sse_recovery and redis)
 
@@ -602,6 +715,7 @@ class ChatOrchestrator:
         yield progress_dto.to_sse_string()
 
         try:
+            llm_invoked = True
             iterator = self.ai_wrapper_service.stream_request(req, uuid.UUID(user_id), correlation_id).__aiter__()
 
             while True:
@@ -622,8 +736,20 @@ class ChatOrchestrator:
                             except Exception:
                                 pass
 
+                    if chunk.citations_delta and not chunk.is_final:
+                        for c in chunk.citations_delta:
+                            c_dict = c.model_dump() if hasattr(c, "model_dump") else dict(c)
+                            c_idx = c_dict.get("citation_index")
+                            if c_idx is not None and c_idx not in seen_citation_indices:
+                                seen_citation_indices.add(c_idx)
+                                final_citations.append(c_dict)
+
                     if chunk.is_final:
-                        final_citations = [c.model_dump() for c in chunk.citations_delta]
+                        if chunk.citations_delta:
+                            final_citations = [
+                                c.model_dump() if hasattr(c, "model_dump") else dict(c)
+                                for c in chunk.citations_delta
+                            ]
                         is_grounded = chunk.is_fully_grounded
                         final_wrapper_metadata = chunk.wrapper_metadata or {}
                         if chunk.wrapper_metadata and "reliability_score" in chunk.wrapper_metadata:
@@ -703,7 +829,7 @@ class ChatOrchestrator:
                 except StopAsyncIteration:
                     break
 
-        except asyncio.CancelledError:
+        except (asyncio.CancelledError, GeneratorExit):
             # F8.6 Graceful Cancellation & Partial Persistence
             logger.warning("Chat stream cancelled by client", session_id=session_id)
             is_interrupted = True
@@ -718,6 +844,7 @@ class ChatOrchestrator:
 
             from backend.ai.wrapper.service import WorkspaceValidationError
             if isinstance(e, WorkspaceValidationError):
+                workspace_validation_rejected = True
                 guidance_msg = str(e)
                 if "No READY documents" in guidance_msg:
                     guidance_msg = "No documents have been uploaded to your knowledge base yet. Please upload documents in the Documents tab to start chatting."
@@ -789,18 +916,16 @@ class ChatOrchestrator:
                     yield err.to_sse_string()
                     return
 
-                error_msg = "An internal error occurred during generation."
-                err = SSEMessageDTO.error(
-                    code="INTERNAL_ERROR",
-                    message=error_msg,
-                    correlation_id=correlation_id,
-                    recoverable=False
-                )
-                terminal_error = {"code": "INTERNAL_ERROR", "message": error_msg}
-                yield err.to_sse_string()
-                return
-
-            raise
+            error_msg = "An internal error occurred during generation."
+            err = SSEMessageDTO.error(
+                code="INTERNAL_ERROR",
+                message=error_msg,
+                correlation_id=correlation_id,
+                recoverable=False
+            )
+            terminal_error = {"code": "INTERNAL_ERROR", "message": error_msg}
+            yield err.to_sse_string()
+            return
         finally:
             SSE_ACTIVE_STREAMS.dec()
             SSE_CHUNKS_PER_STREAM.observe(stream_chunks_count)
@@ -833,6 +958,19 @@ class ChatOrchestrator:
                 if should_persist:
                     async def _persist():
                         async with session_maker() as final_session:
+                            if user_msg_id:
+                                from backend.modules.chat.models.chat_message import ChatMessage
+                                parent_res = await final_session.execute(
+                                    select(ChatMessage.id).where(ChatMessage.id == user_msg_id).limit(1)
+                                )
+                                if inspect.isawaitable(parent_res):
+                                    parent_res = await parent_res
+                                parent_exists = parent_res.scalar_one_or_none()
+                                if inspect.isawaitable(parent_exists):
+                                    parent_exists = await parent_exists
+                                if not parent_exists:
+                                    logger.info("Skipping assistant persistence because parent user message was rewound/deleted", session_id=session_id)
+                                    return
                             repo = ChatRepository(final_session)
                             await repo.add_message(
                                 session_id=session_id,
@@ -847,14 +985,17 @@ class ChatOrchestrator:
                                 )
                             )
 
-                    # CHAT-004: Await persistence with bounded timeout
+                    # CHAT-004: Await persistence with bounded timeout, shielded from task cancellation
                     try:
-                        await asyncio.wait_for(_persist(), timeout=5.0)
-                    except Exception as p_exc:
+                        await asyncio.wait_for(asyncio.shield(_persist()), timeout=5.0)
+                    except (Exception, asyncio.CancelledError) as p_exc:
                         logger.error("Failed to persist assistant chat message within timeout", error=str(p_exc))
 
-            # 4. Analytics & Quota Usage (TSK-3C-04: Deduct quota on stream interruption)
-            should_record_quota = bool(full_assistant_text.strip()) or (not is_interrupted and not terminal_error)
+            # 4. Analytics & Quota Usage (TSK-3C-04: Deduct quota on stream interruption, never on WorkspaceValidationError)
+            should_record_quota = (
+                not workspace_validation_rejected
+                and (bool(full_assistant_text.strip()) or (llm_invoked and not is_interrupted and not terminal_error))
+            )
             if should_record_quota:
                 outcome = (
                     "INTERRUPTED"
@@ -909,15 +1050,17 @@ class ChatOrchestrator:
                                 from backend.modules.analytics.services.pricing import ModelPricingService
                                 pricing_service = ModelPricingService()
 
-                                llm_prov = getattr(self, "llm_provider", None)
+                                llm_prov = getattr(self, "llm_provider", None) or getattr(self.ai_wrapper_service, "llm_manager", None)
                                 resolved_model = (
                                      final_wrapper_metadata.get("model")
                                      or final_wrapper_metadata.get("model_name")
+                                     or getattr(llm_prov, "last_model_name", None)
                                      or getattr(llm_prov, "model_name", None)
                                      or "default"
                                 )
                                 resolved_provider = (
                                      final_wrapper_metadata.get("provider")
+                                     or getattr(llm_prov, "last_provider_name", None)
                                      or getattr(llm_prov, "provider", None)
                                      or "default"
                                 )
@@ -957,13 +1100,15 @@ class ChatOrchestrator:
                             except Exception as q_exc:
                                 logger.warning("Failed recording durable quota usage: %s", q_exc)
 
-                    # CHAT-004: Await analytics with bounded timeout
+                    # CHAT-004: Await analytics with bounded timeout, shielded from task cancellation
                     try:
-                        await asyncio.wait_for(_analytics(), timeout=5.0)
-                    except Exception as a_exc:
+                        await asyncio.wait_for(asyncio.shield(_analytics()), timeout=5.0)
+                    except (Exception, asyncio.CancelledError) as a_exc:
                         logger.error("Chat analytics timed out or failed", error=str(a_exc))
                 except Exception as exc:
                     logger.error("Chat analytics background task failed", error=str(exc))
+
+            await _release_session_lock()
 
 
 def compute_chat_reliability_score(

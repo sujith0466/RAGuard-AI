@@ -16,6 +16,7 @@ from backend.core.dependencies.database import (
     get_workspace_member_repository,
     get_workspace_repository,
 )
+from backend.core.dependencies.rate_limit import RateLimit
 from backend.models.entities.workspace_member import WorkspaceMember, WorkspaceRole
 from backend.modules.chat.repositories.chat_repository import ChatRepository
 from backend.repositories.workspace import WorkspaceRepository
@@ -78,6 +79,7 @@ async def export_chat_history(
     member_repo: WorkspaceMemberRepository = Depends(get_workspace_member_repository),
     workspace_repo: WorkspaceRepository = Depends(get_workspace_repository),
     repo: ChatRepository = Depends(get_chat_repository_with_db),
+    _rate_limit: None = Depends(RateLimit("chat_export", limit=10, window=60, domain="chat", key_type="composite", degradation_policy="fail_open")),
 ):
     """Export workspace chat history as JSON or CSV.
 

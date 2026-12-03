@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from datetime import UTC
+from datetime import UTC, datetime
 import time
 from typing import Any
 import uuid
@@ -196,6 +196,7 @@ class LLMProviderManager(LLMProvider):
             provider_succeeded = False
             for attempt in range(max_retries + 1):
                 start_time = time.monotonic()
+                start_time_dt = datetime.now(UTC)
                 try:
                     logger.debug(
                         "Attempting LLM generate",
@@ -223,14 +224,11 @@ class LLMProviderManager(LLMProvider):
                         final_provider=provider_name,
                     )
 
-                    from datetime import datetime
-
                     from backend.modules.generation.services.llm_audit_service import (
                         LLMAuditService,
                     )
 
                     end_time = datetime.now(UTC)
-                    start_time_dt = datetime.fromtimestamp(start_time, tz=UTC)
                     asyncio.create_task(
                         LLMAuditService.log_telemetry(
                             correlation_id=None,
@@ -302,14 +300,11 @@ class LLMProviderManager(LLMProvider):
                             "status_code": status_code,
                         })
 
-                        from datetime import datetime
-
                         from backend.modules.generation.services.llm_audit_service import (
                             LLMAuditService,
                         )
 
                         end_time = datetime.now(UTC)
-                        start_time_dt = datetime.fromtimestamp(start_time, tz=UTC)
                         asyncio.create_task(
                             LLMAuditService.log_telemetry(
                                 correlation_id=None,
@@ -437,6 +432,11 @@ class LLMProviderManager(LLMProvider):
                     async for chunk in provider.stream(request):
                         chunks_yielded += 1
                         yield chunk
+
+                    resolved_model = getattr(provider, "last_model_used", None)
+                    if resolved_model:
+                        self.last_model_name = resolved_model
+                    self.last_usage = getattr(provider, "last_usage", None)
 
                     latency = (time.monotonic() - start_time) * 1000
                     self._record_metrics(provider_name, success=True, latency=latency)

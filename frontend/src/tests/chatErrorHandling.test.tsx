@@ -177,7 +177,7 @@ describe('Batch 4 Closure: AIChatPage SSE Error Handling, 401 Refresh & Rewind R
     expect(screen.getByText('Original question')).toBeInTheDocument()
   })
 
-  it('restores conversation messages and composer input if replacement stream fails during rewind', async () => {
+  it('syncs with server and preserves composer input if replacement stream fails during rewind', async () => {
     global.fetch = vi.fn().mockResolvedValueOnce({
       ok: false,
       status: 503,
@@ -207,8 +207,7 @@ describe('Batch 4 Closure: AIChatPage SSE Error Handling, 401 Refresh & Rewind R
     })
 
     await waitFor(() => {
-      expect(screen.getByText('Original question')).toBeInTheDocument()
-      expect(screen.getByText('Original answer')).toBeInTheDocument()
+      expect(screen.queryByText('Original answer')).not.toBeInTheDocument()
       expect(screen.getByPlaceholderText(/Message Veritas RAG/i)).toHaveValue('Edited question')
     })
   })

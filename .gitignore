@@ -190,3 +190,9 @@ docs/internal/*_SCRATCH.md
 /scripts/seed_staging_baseline.py
 /scripts/validate_t3b_g1_migration.py
 /scripts/verify_t3b_target.py
+
+# Local Agent Tooling, Snapshots & Backups
+.agents/
+.rollback_snapshots/
+backups/
+skills-lock.json

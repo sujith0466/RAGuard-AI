@@ -44,7 +44,7 @@ class ChatRepository:
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
 
-    async def get_session(self, session_id: str, tenant_id: str, user_id: str, include_messages: bool = True) -> ChatSession:
+    async def get_session(self, session_id: str, tenant_id: str, user_id: str, include_messages: bool = False) -> ChatSession:
         stmt = select(ChatSession).where(
             ChatSession.id == session_id,
             ChatSession.tenant_id == tenant_id,
@@ -71,11 +71,11 @@ class ChatRepository:
         )
         self.session.add(new_session)
         await self.session.commit()
-        # Fetch the newly created session with eager loaded relationships
-        return await self.get_session(new_session.id, tenant_id, user_id, include_messages=True)
+        # Fetch the newly created session without eagerly loading empty messages
+        return await self.get_session(new_session.id, tenant_id, user_id, include_messages=False)
 
     async def update_session(self, session_id: str, tenant_id: str, user_id: str, dto: ChatSessionUpdateDTO) -> ChatSession:
-        session_obj = await self.get_session(session_id, tenant_id, user_id, include_messages=True)
+        session_obj = await self.get_session(session_id, tenant_id, user_id, include_messages=False)
 
         if dto.title is not None:
             session_obj.title = dto.title
@@ -83,8 +83,60 @@ class ChatRepository:
             session_obj.pinned = dto.pinned
         if dto.archived is not None:
             session_obj.archived = dto.archived
+        session_obj.updated_at = datetime.now(UTC)
 
         await self.session.commit()
+        return session_obj
+
+    async def get_first_exchange_messages(
+        self, session_id: str, tenant_id: str, user_id: str, limit: int = 10
+    ) -> list[ChatMessage]:
+        """Fetch earliest messages in chronological order after verifying session ownership."""
+        await self.get_session(session_id, tenant_id, user_id, include_messages=False)
+
+        stmt = (
+            select(ChatMessage)
+            .where(ChatMessage.session_id == session_id)
+            .order_by(ChatMessage.created_at.asc(), ChatMessage.id.asc())
+            .limit(limit)
+        )
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def set_title_if_default(
+        self,
+        session_id: str,
+        tenant_id: str,
+        user_id: str,
+        new_title: str,
+        is_default_fn,
+    ) -> ChatSession:
+        """Atomically persist an auto-generated title only if the session still has a default title."""
+        lock_stmt = (
+            select(ChatSession)
+            .where(
+                ChatSession.id == session_id,
+                ChatSession.tenant_id == tenant_id,
+                ChatSession.user_id == user_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        result = await self.session.execute(lock_stmt)
+        session_obj = result.scalars().first()
+        if not session_obj:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Chat session not found or access denied.",
+            )
+
+        if not is_default_fn(session_obj.title):
+            return session_obj
+
+        session_obj.title = new_title
+        session_obj.updated_at = datetime.now(UTC)
+        await self.session.commit()
+        await self.session.refresh(session_obj)
         return session_obj
 
     async def delete_session(self, session_id: str, tenant_id: str, user_id: str) -> None:
@@ -134,8 +186,18 @@ class ChatRepository:
         - Cross-session/tenant deletion is impossible.
         - Operation is atomic.
         """
-        # Step 1: Verify session ownership
-        await self.get_session(session_id, tenant_id, user_id, include_messages=False)
+        # Step 1: Verify session ownership first, then lock session row to serialize concurrent rewinds/streams
+        session_obj = await self.get_session(session_id, tenant_id, user_id, include_messages=False)
+        session_lock_stmt = (
+            select(ChatSession)
+            .where(
+                ChatSession.id == session_id,
+                ChatSession.tenant_id == tenant_id,
+                ChatSession.user_id == user_id,
+            )
+            .with_for_update()
+        )
+        await self.session.execute(session_lock_stmt)
 
         # Step 2: Fetch all message IDs in the session in deterministic canonical order
         stmt = (
@@ -163,7 +225,6 @@ class ChatRepository:
         await self.session.execute(delete_stmt)
 
         # Step 6: Touch session updated_at and commit transaction
-        session_obj = await self.session.get(ChatSession, session_id)
         if session_obj:
             session_obj.updated_at = datetime.now(UTC)
 
@@ -185,8 +246,18 @@ class ChatRepository:
         - Message must exist and have role == 'assistant'.
         - Server derives user_id and timestamp; client cannot spoof identity.
         """
-        # Step 1: Verify session ownership
-        await self.get_session(session_id, tenant_id, user_id, include_messages=False)
+        # Step 1: Verify session ownership first, then lock session row to serialize concurrent rewinds/streams
+        session_obj = await self.get_session(session_id, tenant_id, user_id, include_messages=False)
+        session_lock_stmt = (
+            select(ChatSession)
+            .where(
+                ChatSession.id == session_id,
+                ChatSession.tenant_id == tenant_id,
+                ChatSession.user_id == user_id,
+            )
+            .with_for_update()
+        )
+        await self.session.execute(session_lock_stmt)
 
         # Step 2: Fetch target message
         message = await self.get_message(session_id=session_id, message_id=message_id)
@@ -226,7 +297,7 @@ class ChatRepository:
             select(ChatMessage, ChatSession.user_id, ChatSession.title)
             .join(ChatSession, ChatMessage.session_id == ChatSession.id)
             .where(ChatSession.tenant_id.in_(tenant_ids))
-            .order_by(ChatMessage.created_at.asc())
+            .order_by(ChatMessage.created_at.asc(), ChatMessage.id.asc())
         )
 
         if start_date:

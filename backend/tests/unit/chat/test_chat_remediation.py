@@ -440,8 +440,18 @@ class TestSSEActiveStreamRecovery:
         test_session_id = str(uuid.uuid4())
         test_user_id = str(uuid.uuid4())
 
+        mock_db_sess = AsyncMock()
+        mock_db_sess.__aenter__.return_value = mock_db_sess
+        mock_cs = MagicMock(user_id=test_user_id, tenant_id=test_tenant_id)
+        sess_res = MagicMock()
+        sess_res.scalar_one_or_none.return_value = mock_cs
+        member_res = MagicMock()
+        member_res.scalar_one_or_none.return_value = uuid.uuid4()
+        mock_db_sess.execute = AsyncMock(side_effect=[sess_res, member_res])
+
         emitted_events = []
-        with patch("backend.modules.chat.services.chat_orchestrator.get_redis_client", return_value=mock_redis):
+        with patch("backend.modules.chat.services.chat_orchestrator.get_redis_client", return_value=mock_redis), \
+             patch("backend.modules.chat.services.chat_orchestrator.get_session_factory", return_value=MagicMock(return_value=mock_db_sess)):
             async for sse_line in orchestrator.stream_chat(
                 session_id=test_session_id,
                 tenant_id=test_tenant_id,

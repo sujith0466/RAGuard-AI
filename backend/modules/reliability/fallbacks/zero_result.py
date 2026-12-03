@@ -138,6 +138,11 @@ class ZeroResultRecoverer:
                 tenant_id=item.tenant_id,
                 content=item.content,
                 score=item.score,
+                normalized_relevance_score=getattr(
+                    item, "normalized_relevance_score", None
+                )
+                if getattr(item, "normalized_relevance_score", None) is not None
+                else item.score,
                 rank=idx + 1,
                 source="zero_broadened",
                 is_fallback=False,

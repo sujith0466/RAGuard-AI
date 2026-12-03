@@ -386,7 +386,10 @@ describe('REC-004: ChatMessageBubble Rendering Optimization Regression Suite', (
       const addCitationsBtn = screen.getByTestId('add-citations-btn')
       fireEvent.click(addCitationsBtn)
 
-      // Citations grid should render with citation title
+      // Compact Sources (1) toggle should render collapsed, and expanding reveals citation title
+      const sourcesToggle = screen.getByRole('button', { name: /Sources \(1\)/i })
+      expect(sourcesToggle).toHaveAttribute('aria-expanded', 'false')
+      fireEvent.click(sourcesToggle)
       expect(screen.getByText('Enterprise_Knowledge_Base.pdf')).toBeInTheDocument()
     })
 

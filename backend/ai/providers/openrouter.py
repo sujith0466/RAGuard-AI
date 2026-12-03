@@ -18,6 +18,15 @@ from backend.core.exceptions import LLMProviderException
 logger = structlog.get_logger(__name__)
 
 
+def _pick_retryable_status(errors: list[dict[str, Any]]) -> int | None:
+    """Preserve retryable status codes (429/5xx) across model failover."""
+    statuses = [e.get("status_code") for e in errors if e.get("status_code") is not None]
+    for code in (429, 503, 502, 504, 500):
+        if code in statuses:
+            return code
+    return statuses[-1] if statuses else None
+
+
 class OpenRouterProvider(LLMProvider):
     """OpenRouter implementation of LLMProvider.
 
@@ -29,6 +38,8 @@ class OpenRouterProvider(LLMProvider):
         settings = get_settings()
         self._settings = settings.openrouter
         self._http_client = http_client
+        self.last_usage: dict[str, int] | None = None
+        self.last_model_used: str | None = None
         self._headers = {
             "Authorization": f"Bearer {self._settings.resolved_api_key}",
             "Content-Type": "application/json",
@@ -83,11 +94,14 @@ class OpenRouterProvider(LLMProvider):
 
     async def generate(self, request: LLMRequest) -> LLMResponse:
         """Generate a response using OpenRouter API with model-level failover."""
-        models = (
+        models = list(
             self._settings.lite_models
             if request.use_lite_model
             else self._settings.models
         )
+        if request.model and request.model.strip():
+            preferred = request.model.strip()
+            models = [preferred] + [m for m in models if m != preferred]
         if not models:
             raise LLMProviderException(
                 message="No OpenRouter models configured.", detail={}
@@ -162,10 +176,10 @@ class OpenRouterProvider(LLMProvider):
                     errors.append({"model": model_name, "error": str(exc)})
 
             logger.error("All OpenRouter models failed", errors=errors)
-            last_status = errors[-1].get("status_code") if errors else None
+            last_status = _pick_retryable_status(errors)
             raise LLMProviderException(
-                message=f"All OpenRouter models failed: {[e['model'] + ': ' + e['error'] for e in errors]}",
-                detail={"errors": errors, "attempted_models": models},
+                message="Upstream LLM generation failed across configured models.",
+                detail={"error_code": "UPSTREAM_LLM_ERROR", "attempted_count": len(models)},
                 status_code=last_status,
             )
         finally:
@@ -174,11 +188,16 @@ class OpenRouterProvider(LLMProvider):
 
     async def stream(self, request: LLMRequest) -> AsyncIterator[str]:
         """Stream response tokens as they arrive from OpenRouter API with model-level failover."""
-        models = (
+        self.last_usage = None
+        self.last_model_used = None
+        models = list(
             self._settings.lite_models
             if request.use_lite_model
             else self._settings.models
         )
+        if request.model and request.model.strip():
+            preferred = request.model.strip()
+            models = [preferred] + [m for m in models if m != preferred]
         if not models:
             raise LLMProviderException(
                 message="No OpenRouter models configured for streaming.", detail={}
@@ -196,6 +215,7 @@ class OpenRouterProvider(LLMProvider):
         try:
             for model_name in models:
                 payload = self._build_payload(request, model_name, stream=True)
+                payload["stream_options"] = {"include_usage": True}
                 chunks_yielded = 0
                 try:
                     async with client.stream(
@@ -212,6 +232,7 @@ class OpenRouterProvider(LLMProvider):
                             )
                             continue
 
+                        self.last_model_used = model_name
                         async for line in response.aiter_lines():
                             clean_line = line.strip()
                             if not clean_line or not clean_line.startswith("data: "):
@@ -221,6 +242,14 @@ class OpenRouterProvider(LLMProvider):
                                 break
                             try:
                                 chunk = json.loads(data_str)
+                                if chunk.get("model"):
+                                    self.last_model_used = str(chunk["model"])
+                                usage = chunk.get("usage")
+                                if isinstance(usage, dict):
+                                    self.last_usage = {
+                                        "prompt_tokens": int(usage.get("prompt_tokens") or 0),
+                                        "completion_tokens": int(usage.get("completion_tokens") or 0),
+                                    }
                                 choices = chunk.get("choices", [])
                                 if choices:
                                     delta = choices[0].get("delta", {})
@@ -246,9 +275,9 @@ class OpenRouterProvider(LLMProvider):
                             error=str(exc),
                         )
                         raise LLMProviderException(
-                            message=f"Stream aborted mid-generation from {model_name}: {exc}",
+                            message="Upstream LLM stream aborted mid-generation.",
                             detail={
-                                "failed_model": model_name,
+                                "error_code": "UPSTREAM_LLM_STREAM_ABORTED",
                                 "chunks_yielded": chunks_yielded,
                             },
                         ) from exc
@@ -260,10 +289,10 @@ class OpenRouterProvider(LLMProvider):
                     errors.append({"model": model_name, "error": str(exc)})
 
             logger.error("All OpenRouter models failed for stream", errors=errors)
-            last_status = errors[-1].get("status_code") if errors else None
+            last_status = _pick_retryable_status(errors)
             raise LLMProviderException(
-                message=f"All OpenRouter models failed for streaming: {[e['model'] + ': ' + e['error'] for e in errors]}",
-                detail={"errors": errors, "attempted_models": models},
+                message="Upstream LLM streaming failed across configured models.",
+                detail={"error_code": "UPSTREAM_LLM_STREAM_ERROR", "attempted_count": len(models)},
                 status_code=last_status,
             )
         finally:

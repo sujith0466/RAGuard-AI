@@ -195,6 +195,29 @@ class AIWrapperService:
                     workspace_id=request.workspace_id,
                     query=request.query
                 )
+                if request.custom_system_prompt and request.custom_system_prompt.strip():
+                    request.custom_system_prompt = await policy_middleware.evaluate_request(
+                        tenant_id=request.tenant_id,
+                        workspace_id=request.workspace_id,
+                        query=request.custom_system_prompt,
+                    )
+                if request.conversation_history:
+                    sanitized_history = []
+                    for turn in request.conversation_history:
+                        if isinstance(turn, dict):
+                            turn_copy = dict(turn)
+                            for key in ("content", "message"):
+                                val = turn_copy.get(key)
+                                if isinstance(val, str) and val.strip():
+                                    turn_copy[key] = await policy_middleware.evaluate_request(
+                                        tenant_id=request.tenant_id,
+                                        workspace_id=request.workspace_id,
+                                        query=val,
+                                    )
+                            sanitized_history.append(turn_copy)
+                        else:
+                            sanitized_history.append(turn)
+                    request.conversation_history = sanitized_history
 
             # Step 3: Context injection (history is passed in request.conversation_history)
 
@@ -253,7 +276,7 @@ class AIWrapperService:
                     enable_zero_result_recovery=True,
                 )
                 reliable_result = await self.reliability_gateway.execute_reliable_search(
-                    query=retrieval_query,
+                    query=retrieval_query[:2000],
                     tenant_id=str(request.tenant_id),
                     options=search_opts,
                     correlation_id=correlation_id,
@@ -333,6 +356,8 @@ class AIWrapperService:
                 workspace_id=request.workspace_id,
                 conversation_history=request.conversation_history or [],
                 stream=True,
+                max_answer_tokens=request.max_answer_tokens or 1024,
+                model=request.model,
                 temperature=request.temperature if request.temperature is not None else 0.1,
                 guardrail_config=guardrail_cfg,
             )

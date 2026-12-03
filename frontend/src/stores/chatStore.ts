@@ -7,6 +7,24 @@ const notifyError = (title: string, message: string) => {
   addNotification({ title, message, type: 'error', duration: 5000 })
 }
 
+const DEFAULT_CHAT_TITLES = new Set(['new chat', 'untitled chat'])
+
+export function isDefaultChatTitle(title?: string | null): boolean {
+  const trimmed = title?.trim() || ''
+  return !trimmed || DEFAULT_CHAT_TITLES.has(trimmed.toLowerCase())
+}
+
+export function generateChatTitle(query: string, maxLength = 50): string {
+  const normalized = query.replace(/\s+/g, ' ').trim()
+  if (!normalized) return 'New Chat'
+  if (normalized.length <= maxLength) return normalized
+
+  const truncated = normalized.slice(0, maxLength).trimEnd()
+  const lastSpace = truncated.lastIndexOf(' ')
+  const cleanCut = lastSpace > Math.floor(maxLength * 0.5) ? truncated.slice(0, lastSpace) : truncated
+  return `${cleanCut.trimEnd()}...`
+}
+
 export interface ChatMessageMetadata {
   feedback?: 'like' | 'dislike' | null
   feedback_at?: string
@@ -46,7 +64,8 @@ interface ChatState {
   fetchSessions: () => Promise<void>
   fetchSession: (id: string) => Promise<void>
   createSession: () => Promise<ChatSession>
-  updateSession: (id: string, updates: Partial<ChatSession>) => Promise<void>
+  updateSession: (id: string, updates: Partial<ChatSession>, options?: { silent?: boolean }) => Promise<boolean>
+  autoNameSession: (id: string) => Promise<boolean>
   deleteSession: (id: string) => Promise<void>
   archiveSession: (id: string) => Promise<void>
   restoreSession: (id: string) => Promise<void>
@@ -94,11 +113,14 @@ export const useChatStore = create<ChatState>((set) => ({
       const rawMessages = messagesRes.data.data || []
       // CHAT-002: Backend returns newest-first; reverse to render chronologically
       sessionData.messages = [...rawMessages].reverse()
-      set({ 
+      set((state) => ({
         activeSession: sessionData,
+        sessions: state.sessions.map((s) =>
+          s.id === id ? { ...s, title: sessionData.title, updated_at: sessionData.updated_at } : s
+        ),
         hasMoreMessages: rawMessages.length >= 100,
         messageOffset: rawMessages.length
-      })
+      }))
     } catch (error) {
       console.error('Failed to fetch chat session', error)
       set({ activeSession: null })
@@ -150,16 +172,48 @@ export const useChatStore = create<ChatState>((set) => ({
     }
   },
 
-  updateSession: async (id: string, updates: Partial<ChatSession>) => {
+  updateSession: async (id: string, updates: Partial<ChatSession>, options?: { silent?: boolean }) => {
     try {
       const { data } = await api.put(`/chat/sessions/${id}`, updates)
-      set((state) => ({
-        sessions: state.sessions.map((s) => (s.id === id ? { ...s, ...data.data } : s)),
-        activeSession: state.activeSession?.id === id ? { ...state.activeSession, ...data.data } : state.activeSession
-      }))
+      const updated = data?.data
+      if (!updated) return false
+      set((state) => {
+        const existsInList = state.sessions.some((s) => s.id === id)
+        return {
+          sessions: existsInList
+            ? state.sessions.map((s) => (s.id === id ? { ...s, ...updated } : s))
+            : [updated, ...state.sessions],
+          activeSession: state.activeSession?.id === id ? { ...state.activeSession, ...updated } : state.activeSession
+        }
+      })
+      return true
     } catch (error) {
       console.error('Failed to update session', error)
-      notifyError('Update Failed', (error as Error).message || 'Failed to update session')
+      if (!options?.silent) {
+        notifyError('Update Failed', (error as Error).message || 'Failed to update session')
+      }
+      return false
+    }
+  },
+
+  autoNameSession: async (id: string) => {
+    try {
+      const { data } = await api.post(`/chat/sessions/${id}/auto-title`)
+      const updated = data?.data
+      if (!updated) return false
+      set((state) => {
+        const existsInList = state.sessions.some((s) => s.id === id)
+        return {
+          sessions: existsInList
+            ? state.sessions.map((s) => (s.id === id ? { ...s, ...updated } : s))
+            : [updated, ...state.sessions],
+          activeSession: state.activeSession?.id === id ? { ...state.activeSession, ...updated } : state.activeSession
+        }
+      })
+      return true
+    } catch (error) {
+      console.warn('Failed to auto-name chat session', error)
+      return false
     }
   },
 

@@ -6,7 +6,7 @@ import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
-import { useChatStore, ChatMessage } from '@/stores/chatStore'
+import { useChatStore, ChatMessage, isDefaultChatTitle } from '@/stores/chatStore'
 import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { authService } from '@/services/auth/authService'
@@ -79,22 +79,22 @@ export interface ParsedSSEEvent {
 }
 
 export function parseSSEBlock(block: string): ParsedSSEEvent {
-  const lines = block.split('\n')
+  const lines = block.split(/\r?\n/)
   let eventType = 'message'
-  let eventData = ''
+  const dataLines: string[] = []
   let id: string | undefined = undefined
 
   for (const line of lines) {
     if (line.startsWith('event: ')) {
       eventType = line.slice(7)
     } else if (line.startsWith('data: ')) {
-      eventData = line.slice(6)
+      dataLines.push(line.slice(6))
     } else if (line.startsWith('id: ')) {
       id = line.slice(4)
     }
   }
 
-  return { eventType, eventData, id }
+  return { eventType, eventData: dataLines.join('\n'), id }
 }
 
 export interface ProgressUpdateParams {
@@ -181,6 +181,9 @@ export function AIChatPage() {
 
   const [unknownPersistenceDraft, setUnknownPersistenceDraft] = useState<string | null>(null)
   const currentStreamTokenRef = useRef<string | null>(null)
+  const isSubmittingRef = useRef<boolean>(false)
+  const autoNamedSessionsRef = useRef<Set<string>>(new Set())
+  const inFlightAutoTitleRef = useRef<Set<string>>(new Set())
 
   const [pendingRewind, setPendingRewind] = useState<{
     messageId: string
@@ -553,6 +556,55 @@ export function AIChatPage() {
     }
   }, [hasMoreMessages, sessionId, isStreaming, loadMoreMessages])
 
+  const ensureSessionAutoTitle = useCallback(async (targetSessionId: string) => {
+    const storeState = useChatStore.getState()
+    const currentSession =
+      storeState.activeSession?.id === targetSessionId
+        ? storeState.activeSession
+        : storeState.sessions.find((s) => s.id === targetSessionId)
+
+    if (
+      !isDefaultChatTitle(currentSession?.title) ||
+      autoNamedSessionsRef.current.has(targetSessionId) ||
+      inFlightAutoTitleRef.current.has(targetSessionId)
+    ) {
+      return
+    }
+
+    inFlightAutoTitleRef.current.add(targetSessionId)
+    try {
+      const updated = await storeState.autoNameSession(targetSessionId)
+      if (updated) {
+        autoNamedSessionsRef.current.add(targetSessionId)
+      }
+    } finally {
+      inFlightAutoTitleRef.current.delete(targetSessionId)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (
+      !sessionId ||
+      isStreaming ||
+      !activeSession ||
+      activeSession.id !== sessionId ||
+      !isDefaultChatTitle(activeSession.title) ||
+      autoNamedSessionsRef.current.has(sessionId) ||
+      inFlightAutoTitleRef.current.has(sessionId)
+    ) {
+      return
+    }
+
+    const msgs = activeSession.messages || []
+    const firstUserMsg = msgs.find((m) => m.role === 'user' && m.message?.trim().length > 0)
+    const hasAssistantReply = msgs.some(
+      (m) => m.role === 'assistant' && m.message?.trim().length > 0 && m.metadata_json?.status !== 'ERROR'
+    )
+    if (firstUserMsg && hasAssistantReply) {
+      void ensureSessionAutoTitle(sessionId)
+    }
+  }, [sessionId, isStreaming, activeSession, ensureSessionAutoTitle])
+
   const executeStream = async (targetSessionId: string, currentQuery: string): Promise<boolean> => {
     const activeUserId = useAuthStore.getState().user?.id
     const activeWorkspaceId = useWorkspaceStore.getState().currentWorkspace?.id || useAuthStore.getState().user?.tenant_id
@@ -700,6 +752,7 @@ export function AIChatPage() {
       }
 
       let isStreamDone = false
+      let hadTerminalError = false
       // eslint-disable-next-line no-constant-condition
       while (!isStreamDone) {
         const { done, value } = await reader.read()
@@ -788,6 +841,7 @@ export function AIChatPage() {
             } catch (err) {
               console.error('Failed to parse error data', err)
             }
+            hadTerminalError = true
             isStreamDone = true
           } else if (eventType === 'progress' && eventData) {
             hasConfirmedPersisted = true
@@ -839,9 +893,16 @@ export function AIChatPage() {
         return newMsgs
       })
 
+      const streamSucceeded = !hadTerminalError || accumulatedTextRef.current.trim().length > 0
+      if (streamSucceeded) {
+        await ensureSessionAutoTitle(targetSessionId)
+      }
+
       // Refresh sidebar list and sync canonical session messages from backend
       useChatStore.getState().fetchSessions()
-      fetchSession(targetSessionId).catch(console.error)
+      if (streamSucceeded) {
+        fetchSession(targetSessionId).catch(console.error)
+      }
       return true
     } catch (error: any) {
       if (!hasConfirmedPersisted) {
@@ -911,55 +972,60 @@ export function AIChatPage() {
     const queryOverride = typeof eOrQuery === 'string' ? eOrQuery : undefined
     const currentQuery = (queryOverride !== undefined ? queryOverride : input).trim()
 
-    if (!currentQuery || isStreaming) return
+    if (!currentQuery || isStreaming || isSubmittingRef.current) return
+    isSubmittingRef.current = true
 
-    scrollToBottom(false)
+    try {
+      scrollToBottom(false)
 
-    if (isIndexing) {
-      setMessages(prev => [
-        ...prev,
-        {
-          id: crypto.randomUUID(),
-          session_id: sessionId || 'temp',
-          role: 'user',
-          message: currentQuery,
-          created_at: new Date().toISOString()
-        },
-        {
-          id: crypto.randomUUID(),
-          session_id: sessionId || 'temp',
-          role: 'assistant',
-          message: "Your enterprise knowledge base is still being prepared. You can begin exploring the workspace now, and AI responses will become available once indexing finishes.",
-          created_at: new Date().toISOString()
+      if (isIndexing) {
+        setMessages(prev => [
+          ...prev,
+          {
+            id: crypto.randomUUID(),
+            session_id: sessionId || 'temp',
+            role: 'user',
+            message: currentQuery,
+            created_at: new Date().toISOString()
+          },
+          {
+            id: crypto.randomUUID(),
+            session_id: sessionId || 'temp',
+            role: 'assistant',
+            message: "Your enterprise knowledge base is still being prepared. You can begin exploring the workspace now, and AI responses will become available once indexing finishes.",
+            created_at: new Date().toISOString()
+          }
+        ])
+        if (queryOverride === undefined) {
+          setInput('')
+          if (currentDraftKey) {
+            clearSessionDraft(currentDraftKey)
+          }
         }
-      ])
-      setInput('')
-      if (currentDraftKey) {
-        clearSessionDraft(currentDraftKey)
+        focusComposer()
+        return
+      }
+
+      if (queryOverride === undefined) {
+        setInput('')
+        if (currentDraftKey) {
+          clearSessionDraft(currentDraftKey)
+        }
       }
       focusComposer()
-      return
-    }
 
-    setInput('')
-    focusComposer()
+      if (!sessionId) {
+        const newSession = await createSession()
+        navigate(`/chat/${newSession.id}`, { replace: true, state: { initialQuery: currentQuery } })
+        focusComposer()
+        return
+      }
 
-    if (!sessionId) {
-      const newSession = await createSession()
-      const newKey = getDraftStorageKey({ userId, workspaceId, sessionId: newSession.id })
-      if (newKey) {
-        setSessionDraft(newKey, currentQuery)
-      }
-      if (currentDraftKey) {
-        clearSessionDraft(currentDraftKey)
-      }
-      navigate(`/chat/${newSession.id}`, { replace: true, state: { initialQuery: currentQuery } })
+      await executeStream(sessionId, currentQuery)
       focusComposer()
-      return
+    } finally {
+      isSubmittingRef.current = false
     }
-
-    await executeStream(sessionId, currentQuery)
-    focusComposer()
   }
 
   const handleEditMessage = useCallback(async (messageId: string, newText: string) => {
@@ -985,11 +1051,11 @@ export function AIChatPage() {
       setEditingMessageId(null)
       const streamOk = await executeStream(sessionId, newText)
       if (!streamOk) {
-        setMessages(previousMessages)
+        await fetchSession(sessionId).catch(console.error)
         setInput(newText)
         toast({
           title: 'Edit Failed',
-          message: 'Replacement response failed. Original conversation restored in view.',
+          message: 'Replacement response failed. Session synced with server.',
           type: 'error',
         })
       }
@@ -1588,7 +1654,9 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
 
   if (message.citations && message.citations.length > 0) {
     const validCitationIndices = new Set((message.citations as any[]).map(c => c.citation_index))
-    processedMessage = processedMessage.replace(/\[(\d+)\]/g, (match, p1) => {
+    // Preserve fenced/inline code blocks and only transform [N] in prose segments
+    processedMessage = processedMessage.replace(/(```[\s\S]*?```|`[^`\n]+`)|\[(\d+)\]/g, (match, codeSegment, p1) => {
+      if (codeSegment) return codeSegment
       const idx = parseInt(p1, 10)
       if (validCitationIndices.has(idx)) {
         return `[${idx}](#cite-${idx})`
@@ -1597,6 +1665,14 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
     })
   }
 
+  const [isSourcesExpanded, setIsSourcesExpanded] = useState(false)
+  const prevBubbleMsgIdRef = useRef(message.id)
+  useEffect(() => {
+    if (prevBubbleMsgIdRef.current !== message.id) {
+      prevBubbleMsgIdRef.current = message.id
+      setIsSourcesExpanded(false)
+    }
+  }, [message.id])
   const isRetrieving = !isUser && isStreaming && !processedMessage
 
   return (
@@ -1627,24 +1703,29 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
             />
           ) : (
             <>
+              {isRetrieving ? (
+                <div
+                  className="inline-flex items-center gap-2.5 py-1.5 text-muted-foreground text-xs font-medium"
+                  role="status"
+                  aria-live="polite"
+                  data-testid="generating-indicator"
+                >
+                  <div className="flex items-center gap-1">
+                    <span className="h-1.5 w-1.5 rounded-full bg-primary animate-pulse" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-primary/80 animate-pulse [animation-delay:200ms]" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-primary/60 animate-pulse [animation-delay:400ms]" />
+                  </div>
+                  <span className="text-xs text-muted-foreground/90 font-medium tracking-tight">
+                    {(message.metadata_json as any)?.progress_message || "Searching knowledge base..."}
+                  </span>
+                </div>
+              ) : (
               <div className={cn(
                 "relative text-sm leading-relaxed transition-all",
                 isUser
                   ? "px-4.5 py-3 sm:px-5 sm:py-3.5 rounded-2xl rounded-tr-sm bg-surface-elevated/75 border border-border/80 text-foreground shadow-xs"
                   : "w-full px-4 py-3 sm:px-4.5 sm:py-3.5 rounded-xl bg-surface/50 dark:bg-surface/35 border border-border/60 text-foreground shadow-xs"
               )}>
-                {isRetrieving ? (
-                  <div className="inline-flex items-center gap-2.5 py-1.5 px-3 rounded-lg border border-border/60 bg-surface/80 dark:bg-surface-elevated/80 text-muted-foreground text-xs font-medium backdrop-blur-xs" role="status" aria-live="polite">
-                    <div className="flex items-center gap-1">
-                      <span className="h-1.5 w-1.5 rounded-full bg-primary animate-pulse" />
-                      <span className="h-1.5 w-1.5 rounded-full bg-primary/80 animate-pulse [animation-delay:200ms]" />
-                      <span className="h-1.5 w-1.5 rounded-full bg-primary/60 animate-pulse [animation-delay:400ms]" />
-                    </div>
-                    <span className="text-xs text-muted-foreground/90 font-medium tracking-tight">
-                      {(message.metadata_json as any)?.progress_message || "Searching knowledge base..."}
-                    </span>
-                  </div>
-                ) : (
                   <div className={cn(
                     "prose prose-sm max-w-none leading-relaxed",
                     isUser
@@ -1659,7 +1740,7 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
                             const citeIndex = parseInt(href.replace('#cite-', ''), 10)
                             const citation = (message.citations as any[])?.find(c => c.citation_index === citeIndex)
                             if (citation) {
-                              return <CitationBadge citation={citation} />
+                              return <CitationBadge citation={citation} messageId={message.id} onBeforeScroll={() => setIsSourcesExpanded(true)} />
                             }
                             return <span>[{citeIndex}]</span>
                           }
@@ -1716,8 +1797,8 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
                       <span className="inline-block w-1.5 h-3.5 ml-1 bg-primary/80 rounded-sm animate-pulse align-middle" aria-hidden="true" />
                     )}
                   </div>
-                )}
               </div>
+              )}
 
               {/* User Message Action Bar (Icon-only: Edit, Copy) */}
               {isUser && !isStreaming && onStartEdit && (
@@ -1787,7 +1868,12 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
 
           {/* Citations block */}
           {!isUser && message.citations && message.citations.length > 0 && (
-            <CitationGrid citations={message.citations as any[]} />
+            <CitationGrid
+              citations={message.citations as any[]}
+              messageId={message.id}
+              expanded={isSourcesExpanded}
+              onToggle={() => setIsSourcesExpanded(prev => !prev)}
+            />
           )}
         </div>
       </div>

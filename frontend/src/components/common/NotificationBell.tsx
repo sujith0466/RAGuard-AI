@@ -131,10 +131,10 @@ export function NotificationBell() {
           <div className="fixed inset-0 z-40" onClick={() => setIsOpen(false)} />
           <Card
             data-testid="notification-popover"
-            className="absolute right-0 mt-2 w-84 sm:w-96 max-h-[480px] flex flex-col z-50 shadow-xl border border-border/80 bg-background/98 backdrop-blur-md animate-in fade-in slide-in-from-top-2 overflow-hidden"
+            className="absolute right-0 mt-2 w-84 sm:w-96 max-h-[480px] flex flex-col z-50 shadow-xl border border-border bg-surface dark:bg-surface-elevated animate-in fade-in slide-in-from-top-2 overflow-hidden"
           >
             {/* Popover Header */}
-            <div className="p-3.5 border-b border-border bg-card/60 flex items-center justify-between">
+            <div className="p-3.5 border-b border-border bg-surface dark:bg-surface-elevated flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <h3 className="font-semibold text-sm text-foreground">Notifications</h3>
                 {unreadCount > 0 && (
@@ -228,7 +228,7 @@ export function NotificationBell() {
             </div>
 
             {/* Popover Footer */}
-            <div className="p-2.5 border-t border-border bg-card/40 text-center">
+            <div className="p-2.5 border-t border-border bg-surface dark:bg-surface-elevated text-center">
               <Link
                 to="/settings/notifications"
                 onClick={() => setIsOpen(false)}

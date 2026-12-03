@@ -233,11 +233,14 @@ def test_hist_11_gemini_payload_structure():
         conversation_history=history
     )
     contents = provider._build_contents(req)
+    model = provider._get_model(system_instruction=req.system_instruction)
 
     assert isinstance(contents, list)
     assert len(contents) == 3
     assert contents[0]["role"] == "user"
-    assert "Grounding Evidence:" in contents[0]["parts"][0]
+    assert contents[0]["parts"] == ["What is Python?"]
+    assert "Grounding Evidence:" not in contents[0]["parts"][0]
+    assert "Grounding Evidence:" in str(getattr(model, "_system_instruction", ""))
     assert contents[1]["role"] == "model"
     assert contents[1]["parts"] == ["Python is a programming language."]
     assert contents[2]["role"] == "user"
@@ -351,7 +354,9 @@ async def test_hist_16_orchestrator_internal_error_handling():
 
     mock_session = AsyncMock()
     mock_res = MagicMock()
-    mock_res.scalars.return_value.first.return_value = MagicMock()
+    mock_chat_sess = MagicMock(user_id=user_id, tenant_id=str(workspace_id))
+    mock_res.scalar_one_or_none.return_value = mock_chat_sess
+    mock_res.scalars.return_value.first.return_value = mock_chat_sess
     mock_res.scalars.return_value.all.return_value = []
     mock_session.execute.return_value = mock_res
 
@@ -405,7 +410,9 @@ async def test_hist_17_orchestrator_timeout_handling():
 
     mock_session = AsyncMock()
     mock_res = MagicMock()
-    mock_res.scalars.return_value.first.return_value = MagicMock()
+    mock_chat_sess = MagicMock(user_id=user_id, tenant_id=str(workspace_id))
+    mock_res.scalar_one_or_none.return_value = mock_chat_sess
+    mock_res.scalars.return_value.first.return_value = mock_chat_sess
     mock_res.scalars.return_value.all.return_value = []
     mock_session.execute.return_value = mock_res
 
@@ -459,7 +466,9 @@ async def test_hist_18_orchestrator_policy_violation_handling():
 
     mock_session = AsyncMock()
     mock_res = MagicMock()
-    mock_res.scalars.return_value.first.return_value = MagicMock()
+    mock_chat_sess = MagicMock(user_id=user_id, tenant_id=str(workspace_id))
+    mock_res.scalar_one_or_none.return_value = mock_chat_sess
+    mock_res.scalars.return_value.first.return_value = mock_chat_sess
     mock_res.scalars.return_value.all.return_value = []
     mock_session.execute.return_value = mock_res
 
