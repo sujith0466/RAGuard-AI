@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback } from 'react'
-import { motion } from 'framer-motion'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { motion, useReducedMotion } from 'framer-motion'
 import {
   RefreshCw,
   Layers,
@@ -35,8 +35,11 @@ import { dashboardService } from '@/services/dashboardService'
 import { knowledgeHealthService } from '@/services/knowledgeHealthService'
 import type { KnowledgeIntelligenceSummaryDTO } from '@/types'
 import { workspaceCardGroupVariants, workspaceCardItemVariants } from '@/motion'
+import { MetricCounter } from '@/components/motion/MetricCounter'
 
 export function KnowledgeIntelligenceDashboardPage() {
+  const shouldReduceMotion = useReducedMotion()
+  const hasAnimatedRef = useRef(false)
   const [data, setData] = useState<KnowledgeIntelligenceSummaryDTO | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [isScanning, setIsScanning] = useState(false)
@@ -49,6 +52,7 @@ export function KnowledgeIntelligenceDashboardPage() {
     try {
       const summary = await dashboardService.getKnowledgeIntelligenceSummary()
       setData(summary)
+      hasAnimatedRef.current = true
     } catch (err) {
       console.error('Failed to load knowledge intelligence summary:', err)
       setError('Unable to fetch knowledge intelligence metrics. Please verify your connection.')
@@ -249,13 +253,13 @@ export function KnowledgeIntelligenceDashboardPage() {
         <>
           {/* Top 4 KPI Cards */}
           <motion.div
-            variants={workspaceCardGroupVariants}
-            initial="hidden"
+            variants={shouldReduceMotion ? undefined : workspaceCardGroupVariants}
+            initial={shouldReduceMotion ? false : 'hidden'}
             animate="visible"
             className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6"
           >
             {/* Card 1: Documents & Health */}
-            <MotionCard variants={workspaceCardItemVariants} className="shadow-card border-border/50 bg-card/60 backdrop-blur-sm transition-colors hover:border-border/80">
+            <MotionCard variants={shouldReduceMotion ? undefined : workspaceCardItemVariants} className="shadow-card border-border/50 bg-card/60 backdrop-blur-sm transition-colors hover:border-border/80">
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                 <CardTitle className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                   Documents Ingestion & Pass Rate
@@ -267,7 +271,12 @@ export function KnowledgeIntelligenceDashboardPage() {
               <CardContent>
                 <div className="flex items-baseline justify-between">
                   <div className="text-3xl font-bold tracking-tight text-foreground font-mono">
-                    {isLoading ? '...' : data?.total_documents ?? 0}
+                    {isLoading ? '...' : (
+                      <MetricCounter
+                        value={data?.total_documents ?? 0}
+                        duration={shouldReduceMotion ? 0 : 0.55}
+                      />
+                    )}
                   </div>
                   <div className="flex flex-col items-end">
                     <div className="flex items-center gap-1 text-xs text-success font-medium">
@@ -307,7 +316,7 @@ export function KnowledgeIntelligenceDashboardPage() {
             </MotionCard>
 
             {/* Card 2: Knowledge Chunks */}
-            <MotionCard variants={workspaceCardItemVariants} className="shadow-card border-border/50 bg-card/60 backdrop-blur-sm transition-colors hover:border-border/80">
+            <MotionCard variants={shouldReduceMotion ? undefined : workspaceCardItemVariants} className="shadow-card border-border/50 bg-card/60 backdrop-blur-sm transition-colors hover:border-border/80">
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                 <CardTitle className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                   Knowledge Chunks
@@ -318,7 +327,12 @@ export function KnowledgeIntelligenceDashboardPage() {
               </CardHeader>
               <CardContent>
                 <div className="text-3xl font-bold tracking-tight text-foreground font-mono">
-                  {isLoading ? '...' : totalChunks}
+                  {isLoading ? '...' : (
+                    <MetricCounter
+                      value={totalChunks}
+                      duration={shouldReduceMotion ? 0 : 0.55}
+                    />
+                  )}
                 </div>
                 <div className="text-xs text-muted-foreground mt-1 font-medium">
                   Avg <span className="font-semibold text-foreground font-mono">{data ? data.avg_tokens_per_chunk.toFixed(1) : '0.0'}</span> tokens/chunk
@@ -333,7 +347,7 @@ export function KnowledgeIntelligenceDashboardPage() {
             </MotionCard>
 
             {/* Card 3: Vector Embeddings & Token Budget */}
-            <MotionCard variants={workspaceCardItemVariants} className="shadow-card border-border/50 bg-card/60 backdrop-blur-sm transition-colors hover:border-border/80">
+            <MotionCard variants={shouldReduceMotion ? undefined : workspaceCardItemVariants} className="shadow-card border-border/50 bg-card/60 backdrop-blur-sm transition-colors hover:border-border/80">
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                 <CardTitle className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                   Vector Embeddings & Tokens
@@ -345,7 +359,12 @@ export function KnowledgeIntelligenceDashboardPage() {
               <CardContent>
                 <div className="flex items-baseline justify-between">
                   <div className="text-3xl font-bold tracking-tight text-foreground font-mono">
-                    {isLoading ? '...' : data?.total_embeddings ?? 0}
+                    {isLoading ? '...' : (
+                      <MetricCounter
+                        value={data?.total_embeddings ?? 0}
+                        duration={shouldReduceMotion ? 0 : 0.55}
+                      />
+                    )}
                   </div>
                   <Badge variant="outline" className="text-[10px] font-mono border-info/40 text-info">
                     {data?.vector_dimension ? `${data.vector_dimension}-dim` : '384-dim'}
@@ -574,9 +593,9 @@ export function KnowledgeIntelligenceDashboardPage() {
                           </div>
                           <div className="h-2 w-full bg-border/50 rounded-full overflow-hidden">
                             <motion.div
-                              initial={{ width: 0 }}
+                              initial={shouldReduceMotion ? false : { width: 0 }}
                               animate={{ width: `${percentage}%` }}
-                              transition={{ duration: 1, ease: 'easeOut' }}
+                              transition={shouldReduceMotion ? { duration: 0 } : { duration: 0.6, ease: 'easeOut' }}
                               className={`h-full ${barColor}`}
                             />
                           </div>

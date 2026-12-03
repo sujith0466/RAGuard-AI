@@ -3,6 +3,7 @@ import { motion, useReducedMotion } from 'framer-motion'
 import { workspaceCardGroupVariants, workspaceCardItemVariants, dashboardCardHover } from '@/motion'
 import { Activity, FileText, Zap, ShieldAlert } from 'lucide-react'
 import { Card, CardContent } from '@/components/common/Card'
+import { MetricCounter } from '@/components/motion/MetricCounter'
 import type { CommandKpisDTO, CommandReliabilityTrendPointDTO } from '@/types'
 
 interface ExecutiveKpiGridProps {
@@ -58,13 +59,22 @@ export const ExecutiveKpiGrid: React.FC<ExecutiveKpiGridProps> = ({
     )
   }
 
+  const counterDuration = shouldAnimate && !shouldReduceMotion ? 0.55 : 0
+
   const cards = [
     {
       title: 'Composite Reliability',
       value: isLoading
         ? '...'
         : hasQueries && kpis.avg_reliability_score !== null
-        ? `${(kpis.avg_reliability_score * 100).toFixed(1)}%`
+        ? (
+            <MetricCounter
+              value={kpis.avg_reliability_score * 100}
+              decimals={1}
+              suffix="%"
+              duration={counterDuration}
+            />
+          )
         : 'N/A',
       subtitle: hasQueries
         ? `Clarifications: ${kpis.clarification_rate.toFixed(1)}%`
@@ -80,7 +90,11 @@ export const ExecutiveKpiGrid: React.FC<ExecutiveKpiGridProps> = ({
     },
     {
       title: `Query Volume (${timeWindow.toUpperCase()})`,
-      value: isLoading ? '...' : kpis.total_queries.toLocaleString(),
+      value: isLoading ? (
+        '...'
+      ) : (
+        <MetricCounter value={kpis.total_queries} decimals={0} duration={counterDuration} />
+      ),
       subtitle:
         hasQueries && kpis.avg_confidence_score !== null
           ? `Avg Confidence: ${(kpis.avg_confidence_score * 100).toFixed(1)}%`
@@ -95,7 +109,14 @@ export const ExecutiveKpiGrid: React.FC<ExecutiveKpiGridProps> = ({
       value: isLoading
         ? '...'
         : hasQueries && kpis.p95_latency_ms !== null
-        ? `${Math.round(kpis.p95_latency_ms).toLocaleString()} ms`
+        ? (
+            <MetricCounter
+              value={Math.round(kpis.p95_latency_ms)}
+              decimals={0}
+              suffix=" ms"
+              duration={counterDuration}
+            />
+          )
         : 'N/A',
       subtitle:
         hasQueries && kpis.avg_latency_ms !== null
@@ -117,7 +138,14 @@ export const ExecutiveKpiGrid: React.FC<ExecutiveKpiGridProps> = ({
       value: isLoading
         ? '...'
         : hasQueries
-        ? `${kpis.self_correction_rate.toFixed(1)}%`
+        ? (
+            <MetricCounter
+              value={kpis.self_correction_rate}
+              decimals={1}
+              suffix="%"
+              duration={counterDuration}
+            />
+          )
         : '0.0%',
       subtitle: `${kpis.hallucination_prevention_count} safety interventions triggered`,
       icon: ShieldAlert,

@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react'
-import { motion } from 'framer-motion'
+import { motion, useReducedMotion } from 'framer-motion'
+import { workspaceCardGroupVariants, workspaceCardItemVariants } from '@/motion'
+import { MetricCounter } from '@/components/motion/MetricCounter'
 import {
   Activity,
   AlertTriangle,
@@ -33,6 +35,7 @@ import { useKnowledgeHealthStore } from '@/stores/knowledgeHealthStore'
 import type { ScanType } from '@/types'
 
 export function KnowledgeHealthPanel() {
+  const shouldReduceMotion = useReducedMotion()
   const {
     parityAudit,
     scanHistory,
@@ -106,6 +109,11 @@ export function KnowledgeHealthPanel() {
       )}
 
       {/* ── 1. Real-time Count Parity Banner (`ADR-M6-001`) ───────────────── */}
+      <motion.div
+        variants={shouldReduceMotion ? undefined : workspaceCardItemVariants}
+        initial={shouldReduceMotion ? false : 'hidden'}
+        animate="visible"
+      >
       <Card className="border-2 border-primary/20 bg-gradient-to-br from-card to-primary/5 shadow-md">
         <CardHeader className="flex flex-row items-center justify-between pb-2">
           <div className="space-y-1">
@@ -136,7 +144,12 @@ export function KnowledgeHealthPanel() {
               </span>
               <div className="mt-2 flex items-baseline gap-2">
                 <span className="text-3xl font-extrabold tracking-tight">
-                  {parityAudit ? parityAudit.pg_chunk_count.toLocaleString() : '—'}
+                  {parityAudit ? (
+                    <MetricCounter
+                      value={parityAudit.pg_chunk_count}
+                      duration={shouldReduceMotion ? 0 : 0.55}
+                    />
+                  ) : '—'}
                 </span>
                 <span className="text-xs text-muted-foreground">active records</span>
               </div>
@@ -148,7 +161,12 @@ export function KnowledgeHealthPanel() {
               </span>
               <div className="mt-2 flex items-baseline gap-2">
                 <span className="text-3xl font-extrabold tracking-tight">
-                  {parityAudit ? parityAudit.qdrant_point_count.toLocaleString() : '—'}
+                  {parityAudit ? (
+                    <MetricCounter
+                      value={parityAudit.qdrant_point_count}
+                      duration={shouldReduceMotion ? 0 : 0.55}
+                    />
+                  ) : '—'}
                 </span>
                 <span className="text-xs text-muted-foreground">indexed vectors</span>
               </div>
@@ -182,6 +200,7 @@ export function KnowledgeHealthPanel() {
           </div>
         </CardContent>
       </Card>
+      </motion.div>
 
       {/* ── 2. Maintenance Scan Engine Actions ───────────────────────────── */}
       <div>
@@ -189,7 +208,12 @@ export function KnowledgeHealthPanel() {
           <Zap className="h-5 w-5 text-warning" />
           Autonomous Maintenance & Lifecycle Sweeps
         </h3>
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+        <motion.div
+          variants={shouldReduceMotion ? undefined : workspaceCardGroupVariants}
+          initial={shouldReduceMotion ? false : 'hidden'}
+          animate="visible"
+          className="grid gap-4 md:grid-cols-2 lg:grid-cols-4"
+        >
           <Card className="hover:border-primary/50 transition-all shadow-sm">
             <CardHeader className="pb-3">
               <CardTitle className="text-base font-semibold flex items-center gap-2">
@@ -281,11 +305,16 @@ export function KnowledgeHealthPanel() {
               </Button>
             </CardContent>
           </Card>
-        </div>
+        </motion.div>
       </div>
 
       {/* ── 3. Model Rotation & Explicit Purge Tools ─────────────────────── */}
-      <div className="grid gap-6 md:grid-cols-2">
+      <motion.div
+        variants={shouldReduceMotion ? undefined : workspaceCardItemVariants}
+        initial={shouldReduceMotion ? false : 'hidden'}
+        animate="visible"
+        className="grid gap-6 md:grid-cols-2"
+      >
         <Card className="shadow-sm">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-lg">
@@ -376,9 +405,14 @@ export function KnowledgeHealthPanel() {
             </form>
           </CardContent>
         </Card>
-      </div>
+      </motion.div>
 
       {/* ── 4. Scan Job History Table ───────────────────────────────────── */}
+      <motion.div
+        variants={shouldReduceMotion ? undefined : workspaceCardItemVariants}
+        initial={shouldReduceMotion ? false : 'hidden'}
+        animate="visible"
+      >
       <Card className="shadow-sm">
         <CardHeader className="flex flex-row items-center justify-between">
           <div>
@@ -458,6 +492,7 @@ export function KnowledgeHealthPanel() {
           )}
         </CardContent>
       </Card>
+      </motion.div>
 
       {/* Preflight Destruction Guard Modal */}
       <DestructivePurgeModal

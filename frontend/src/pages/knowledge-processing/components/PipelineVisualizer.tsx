@@ -1,4 +1,6 @@
 import * as React from 'react'
+import { motion, useReducedMotion } from 'framer-motion'
+import { workspaceCardGroupVariants, workspaceCardItemVariants } from '@/motion'
 import {
   FileText,
   GitCommit,
@@ -33,6 +35,7 @@ interface PipelineNode {
 }
 
 export function PipelineVisualizer({ onSelectStage }: PipelineVisualizerProps) {
+  const shouldReduceMotion = useReducedMotion()
   const [documents, setDocuments] = React.useState<DocumentResponse[]>([])
   const [selectedDocId, setSelectedDocId] = React.useState<string>('')
   const [isLoadingDocs, setIsLoadingDocs] = React.useState<boolean>(true)
@@ -255,13 +258,22 @@ export function PipelineVisualizer({ onSelectStage }: PipelineVisualizerProps) {
 
       {/* Visual Pipeline Sequence Container */}
       <div className="relative">
-        <div className="grid grid-cols-1 lg:grid-cols-5 gap-3.5">
+        <motion.div
+          variants={shouldReduceMotion ? undefined : workspaceCardGroupVariants}
+          initial={shouldReduceMotion ? false : 'hidden'}
+          animate="visible"
+          className="grid grid-cols-1 lg:grid-cols-5 gap-3.5"
+        >
           {pipelineNodes.map((node, index) => {
             const Icon = node.icon
             const isClickable = Boolean(node.stageId && onSelectStage)
 
             return (
-              <div key={node.id} className="relative flex flex-col">
+              <motion.div
+                key={node.id}
+                variants={shouldReduceMotion ? undefined : workspaceCardItemVariants}
+                className="relative flex flex-col"
+              >
                 <Card
                   className={`flex-1 flex flex-col justify-between border-border/80 bg-surface/60 backdrop-blur-sm p-4 transition-all duration-200 ${
                     isClickable ? 'hover:border-primary/50 hover:bg-surface/80 group cursor-pointer' : ''
@@ -333,10 +345,10 @@ export function PipelineVisualizer({ onSelectStage }: PipelineVisualizerProps) {
                     <ArrowRight className="w-3 h-3" />
                   </div>
                 )}
-              </div>
+              </motion.div>
             )
           })}
-        </div>
+        </motion.div>
       </div>
 
       {/* Truthfulness & Telemetry Policy Footnote */}

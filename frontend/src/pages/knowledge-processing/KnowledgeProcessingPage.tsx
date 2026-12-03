@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader } from '@/components/common'
 import { PageTransition } from '@/components/layouts'
-import { workspaceTabPanelVariants } from '@/motion'
+import { workspaceTabPanelVariants, workspaceCardGroupVariants, workspaceCardItemVariants } from '@/motion'
 import { ChunksStageView } from '@/pages/chunks'
 import { EmbeddingsStageView } from '@/pages/embeddings'
 import { VectorsStageView } from '@/pages/vectors'
@@ -122,9 +122,15 @@ export function KnowledgeProcessingPage() {
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <motion.div
+          variants={prefersReducedMotion ? undefined : workspaceCardGroupVariants}
+          initial={prefersReducedMotion ? false : 'hidden'}
+          animate="visible"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
+        >
           {/* Step 1 */}
-          <div
+          <motion.div
+            variants={prefersReducedMotion ? undefined : workspaceCardItemVariants}
             onClick={() => handleSelectStage('chunks')}
             className={cn(
               'group cursor-pointer rounded-xl dark:rounded-lg border p-3.5 transition-all',
@@ -143,10 +149,11 @@ export function KnowledgeProcessingPage() {
             <p className="text-[11px] text-muted-foreground mt-0.5 line-clamp-1">
               Doubly-linked structural boundaries
             </p>
-          </div>
+          </motion.div>
 
           {/* Step 2 */}
-          <div
+          <motion.div
+            variants={prefersReducedMotion ? undefined : workspaceCardItemVariants}
             onClick={() => handleSelectStage('embeddings')}
             className={cn(
               'group cursor-pointer rounded-xl dark:rounded-lg border p-3.5 transition-all',
@@ -165,10 +172,11 @@ export function KnowledgeProcessingPage() {
             <p className="text-[11px] text-muted-foreground mt-0.5 line-clamp-1">
               Dense semantic representations (1536d)
             </p>
-          </div>
+          </motion.div>
 
           {/* Step 3 */}
-          <div
+          <motion.div
+            variants={prefersReducedMotion ? undefined : workspaceCardItemVariants}
             onClick={() => handleSelectStage('vectors')}
             className={cn(
               'group cursor-pointer rounded-xl dark:rounded-lg border p-3.5 transition-all',
@@ -187,10 +195,11 @@ export function KnowledgeProcessingPage() {
             <p className="text-[11px] text-muted-foreground mt-0.5 line-clamp-1">
               Qdrant collection payload indexing
             </p>
-          </div>
+          </motion.div>
 
           {/* Step 4 */}
-          <div
+          <motion.div
+            variants={prefersReducedMotion ? undefined : workspaceCardItemVariants}
             onClick={() => handleSelectStage('overview')}
             className={cn(
               'group cursor-pointer rounded-xl dark:rounded-lg border p-3.5 transition-all',
@@ -209,8 +218,8 @@ export function KnowledgeProcessingPage() {
             <p className="text-[11px] text-muted-foreground mt-0.5 line-clamp-1">
               Self-correcting RAG query engine
             </p>
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
       </div>
 
       {/* Stage Navigation Tabs */}

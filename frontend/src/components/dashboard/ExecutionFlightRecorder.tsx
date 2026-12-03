@@ -1,4 +1,5 @@
 import React from 'react'
+import { motion, useReducedMotion } from 'framer-motion'
 import {
   Search,
   Filter,
@@ -57,6 +58,7 @@ export const ExecutionFlightRecorder: React.FC<ExecutionFlightRecorderProps> = (
   isLoading,
   timeWindow,
 }) => {
+  const shouldReduceMotion = useReducedMotion()
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
 
   const getStatusBadge = (outcome: string) => {
@@ -156,8 +158,18 @@ export const ExecutionFlightRecorder: React.FC<ExecutionFlightRecorderProps> = (
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {items.map((item) => (
-                  <TableRow key={item.id} className="hover:bg-muted/40 transition-colors duration-150 border-b border-border/30">
+                {items.map((item, idx) => (
+                  <motion.tr
+                    key={item.id}
+                    initial={shouldReduceMotion ? false : { opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={
+                      shouldReduceMotion
+                        ? { duration: 0 }
+                        : { duration: 0.16, delay: Math.min(idx * 0.02, 0.16), ease: 'easeOut' }
+                    }
+                    className="hover:bg-muted/40 transition-colors duration-150 border-b border-border/30"
+                  >
                     <TableCell className="font-medium max-w-[260px] truncate text-foreground" title={item.query_text}>
                       {item.query_text}
                     </TableCell>
@@ -196,7 +208,7 @@ export const ExecutionFlightRecorder: React.FC<ExecutionFlightRecorderProps> = (
                         <ArrowRight className="h-3 w-3 group-hover:translate-x-0.5 transition-transform duration-150" />
                       </Button>
                     </TableCell>
-                  </TableRow>
+                  </motion.tr>
                 ))}
               </TableBody>
             </table>
