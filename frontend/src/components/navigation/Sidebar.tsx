@@ -397,12 +397,60 @@ function ChatItem({
     }
   }, [isEditing])
 
+  const triggerTogglePin = () => {
+    setIsMenuOpen(false)
+    onUpdate(session.id, { pinned: !session.pinned })
+  }
+
+  const triggerStartRename = () => {
+    setIsMenuOpen(false)
+    setIsEditing(true)
+  }
+
+  const triggerToggleArchive = () => {
+    setIsMenuOpen(false)
+    if (session.archived) {
+      onRestore(session.id)
+    } else {
+      onArchive(session.id)
+    }
+  }
+
   useEffect(() => {
     if (!isMenuOpen) return
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault()
         setIsMenuOpen(false)
+        return
+      }
+
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || isEditing) {
+        return
+      }
+
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+
+      const key = e.key.toLowerCase()
+      if (key === 'p') {
+        e.preventDefault()
+        triggerTogglePin()
+      } else if (key === 'r') {
+        e.preventDefault()
+        triggerStartRename()
+      } else if (key === 'a') {
+        e.preventDefault()
+        triggerToggleArchive()
       }
     }
 
@@ -418,7 +466,7 @@ function ChatItem({
       document.removeEventListener('keydown', handleKeyDown)
       document.removeEventListener('mousedown', handleClickOutside)
     }
-  }, [isMenuOpen])
+  }, [isMenuOpen, isEditing, session.id, session.pinned, session.archived])
 
   const handleSave = () => {
     setIsEditing(false)
@@ -450,26 +498,19 @@ function ChatItem({
   const handleTogglePin = (e: React.MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
-    setIsMenuOpen(false)
-    onUpdate(session.id, { pinned: !session.pinned })
+    triggerTogglePin()
   }
 
   const handleStartRename = (e: React.MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
-    setIsMenuOpen(false)
-    setIsEditing(true)
+    triggerStartRename()
   }
 
   const handleToggleArchive = (e: React.MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
-    setIsMenuOpen(false)
-    if (session.archived) {
-      onRestore(session.id)
-    } else {
-      onArchive(session.id)
-    }
+    triggerToggleArchive()
   }
 
   return (
@@ -541,7 +582,7 @@ function ChatItem({
             {/* Overflow Dropdown Menu */}
             {isMenuOpen && (
               <div
-                className="absolute right-0 top-full mt-1 w-36 rounded-lg border border-border/80 bg-surface/95 backdrop-blur-md shadow-xl py-1 z-50 text-xs animate-in fade-in zoom-in-95 duration-100"
+                className="absolute right-0 top-full mt-1 w-40 rounded-lg border border-border/80 bg-surface/95 backdrop-blur-md shadow-xl py-1 z-50 text-xs animate-in fade-in zoom-in-95 duration-100"
                 role="menu"
                 aria-orientation="vertical"
               >
@@ -550,8 +591,9 @@ function ChatItem({
                   className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
                   role="menuitem"
                 >
-                  <Pin className={cn('h-3.5 w-3.5', session.pinned && 'fill-current text-primary')} />
-                  <span>{session.pinned ? 'Unpin' : 'Pin'}</span>
+                  <Pin className={cn('h-3.5 w-3.5 shrink-0', session.pinned && 'fill-current text-primary')} />
+                  <span className="flex-1">{session.pinned ? 'Unpin' : 'Pin'}</span>
+                  <kbd aria-hidden="true" className="ml-auto text-[10px] font-mono text-muted-foreground/70">P</kbd>
                 </button>
 
                 <button
@@ -559,8 +601,9 @@ function ChatItem({
                   className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
                   role="menuitem"
                 >
-                  <Pencil className="h-3.5 w-3.5" />
-                  <span>Rename</span>
+                  <Pencil className="h-3.5 w-3.5 shrink-0" />
+                  <span className="flex-1">Rename</span>
+                  <kbd aria-hidden="true" className="ml-auto text-[10px] font-mono text-muted-foreground/70">R</kbd>
                 </button>
 
                 <button
@@ -570,15 +613,16 @@ function ChatItem({
                 >
                   {session.archived ? (
                     <>
-                      <ArchiveRestore className="h-3.5 w-3.5" />
-                      <span>Restore</span>
+                      <ArchiveRestore className="h-3.5 w-3.5 shrink-0" />
+                      <span className="flex-1">Restore</span>
                     </>
                   ) : (
                     <>
-                      <Archive className="h-3.5 w-3.5" />
-                      <span>Archive</span>
+                      <Archive className="h-3.5 w-3.5 shrink-0" />
+                      <span className="flex-1">Archive</span>
                     </>
                   )}
+                  <kbd aria-hidden="true" className="ml-auto text-[10px] font-mono text-muted-foreground/70">A</kbd>
                 </button>
 
                 <div className="h-px bg-border/50 my-1" />
