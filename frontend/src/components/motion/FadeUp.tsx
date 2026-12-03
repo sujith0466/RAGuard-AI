@@ -1,5 +1,6 @@
 import { motion, useReducedMotion } from 'framer-motion'
 import { cn } from '@/utils/cn'
+import { useScrollVelocity } from './ScrollVelocityContext'
 
 interface FadeUpProps {
   children: React.ReactNode
@@ -17,13 +18,19 @@ export function FadeUp({
   yOffset = 20
 }: FadeUpProps) {
   const shouldReduceMotion = useReducedMotion()
+  const isFastScrolling = useScrollVelocity()
+  const skipMotion = Boolean(shouldReduceMotion || isFastScrolling)
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: shouldReduceMotion ? 0 : yOffset }}
+      initial={{ opacity: skipMotion ? 1 : 0, y: skipMotion ? 0 : yOffset }}
       whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once: true, margin: "-50px" }}
-      transition={{ duration, delay, ease: "easeOut" }}
+      transition={{
+        duration: skipMotion ? 0 : duration,
+        delay: skipMotion ? 0 : delay,
+        ease: "easeOut"
+      }}
       className={cn(className)}
     >
       {children}

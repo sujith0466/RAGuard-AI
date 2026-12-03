@@ -173,7 +173,9 @@ describe('Landing Page Entrance & Scroll Animation Integration', () => {
     expect(screen.getByText('Security First. Always.')).toBeInTheDocument()
     expect(screen.getByText('Built for Enterprise AI Teams.')).toBeInTheDocument()
     expect(screen.getByLabelText('Frequently Asked Questions')).toBeInTheDocument()
-    expect(screen.getByText('Launch Workspace')).toBeInTheDocument()
+    expect(screen.getByText(/Ready to Build AI You Can/i)).toBeInTheDocument()
+    expect(screen.queryByText('Launch Workspace')).not.toBeInTheDocument()
+    expect(screen.queryByText('Request Enterprise Demo')).not.toBeInTheDocument()
 
     const expectedOrder = [
       'hero',
@@ -217,7 +219,8 @@ describe('Landing Page Entrance & Scroll Animation Integration', () => {
 
     // Index 7: FinalCTA + Footer combined with exactly one Footer
     const finalLayer = layeredNodes[7] as HTMLElement
-    expect(finalLayer.textContent).toContain('Launch Workspace')
+    expect(finalLayer.textContent).toContain('Ready to Build AI You Can')
+    expect(finalLayer.textContent).not.toContain('Launch Workspace')
     expect(finalLayer.querySelectorAll('footer')).toHaveLength(1)
     expect(container.querySelectorAll('footer')).toHaveLength(1)
   })

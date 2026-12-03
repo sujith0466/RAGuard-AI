@@ -18,6 +18,7 @@ import {
 import { SectionHeading } from '@/components/landing/SectionHeading'
 import { FadeUp } from '@/components/motion/FadeUp'
 import { cn } from '@/utils/cn'
+import { useScrollVelocity } from '@/components/motion/ScrollVelocityContext'
 
 interface ArchitectureStep {
   id: string
@@ -179,6 +180,8 @@ export function ArchitectureOverview() {
   const [isInView, setIsInView] = useState(true)
   const [selectedPhase, setSelectedPhase] = useState<string>('all')
   const shouldReduceMotion = useReducedMotion()
+  const isFastScrolling = useScrollVelocity()
+  const animateActive = !shouldReduceMotion && isInView && !isFastScrolling
   const sectionRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
@@ -195,16 +198,16 @@ export function ArchitectureOverview() {
     return () => observer.disconnect()
   }, [])
 
-  // Auto-cycle through pipeline stages when visible and not actively hovering
+  // Auto-cycle through pipeline stages when visible and not actively hovering or fast-scrolling
   useEffect(() => {
-    if (shouldReduceMotion || isHovering || !isInView) return
+    if (!animateActive || isHovering) return
 
     const timer = setInterval(() => {
       setActiveStepIndex((prev) => (prev + 1) % ARCHITECTURE_STEPS.length)
     }, AUTO_CYCLE_INTERVAL)
 
     return () => clearInterval(timer)
-  }, [shouldReduceMotion, isHovering, isInView])
+  }, [animateActive, isHovering])
 
   const handleStepSelect = useCallback((index: number) => {
     setActiveStepIndex(index)
@@ -340,7 +343,7 @@ export function ArchitectureOverview() {
               />
 
               {/* Traveling light particle */}
-              {!shouldReduceMotion && isInView && (
+              {animateActive && (
                 <motion.div
                   className="absolute left-0 right-0 h-16 w-full bg-gradient-to-b from-transparent via-white to-transparent"
                   animate={{
@@ -396,7 +399,7 @@ export function ArchitectureOverview() {
                     )}
 
                     {/* Active pulsing orbital ring */}
-                    {isActive && !shouldReduceMotion && isInView && (
+                    {isActive && animateActive && (
                       <motion.div
                         className="absolute inset-0 rounded-full border border-teal-600"
                         animate={{ scale: [1, 1.8, 2.2], opacity: [0.8, 0.2, 0] }}
@@ -420,7 +423,7 @@ export function ArchitectureOverview() {
                     )}
                   >
                     {/* Flowing energy pulse dot on active connector */}
-                    {isActive && !shouldReduceMotion && isInView && (
+                    {isActive && animateActive && (
                       <motion.div
                         className="w-2 h-2 rounded-full bg-teal-500 shadow-[0_0_8px_#0F766E] absolute top-1/2 -translate-y-1/2"
                         animate={{

@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { motion, useReducedMotion } from 'framer-motion'
+import { useEffect, useRef, useState } from 'react'
+import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion'
 import {
   Terminal,
   LayoutTemplate,
@@ -96,9 +96,124 @@ const PERSONAS: Persona[] = [
   },
 ]
 
+const ENERGY_TRACES = [
+  {
+    id: 'trace-tl',
+    path: 'M 500 300 L 456 268 L 382 268 L 326 212',
+  },
+  {
+    id: 'trace-tr',
+    path: 'M 500 300 L 544 268 L 618 268 L 674 212',
+  },
+  {
+    id: 'trace-bl',
+    path: 'M 500 300 L 456 332 L 382 332 L 326 388',
+  },
+  {
+    id: 'trace-br',
+    path: 'M 500 300 L 544 332 L 618 332 L 674 388',
+  },
+] as const
+
 export function UseCases() {
   const [activePersonaId, setActivePersonaId] = useState<string | null>(null)
   const shouldReduceMotion = useReducedMotion()
+  const matrixRef = useRef<HTMLDivElement>(null)
+  const [scrollBounds, setScrollBounds] = useState<[number, number, number, number]>([0, 300, 900, 1200])
+  const [isMobile, setIsMobile] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+    return window.matchMedia('(max-width: 767px)').matches
+  })
+
+  useEffect(() => {
+    const el = matrixRef.current
+    if (!el || typeof window === 'undefined') return
+
+    const updateBounds = () => {
+      if (typeof window.matchMedia === 'function') {
+        setIsMobile(window.matchMedia('(max-width: 767px)').matches)
+      }
+      const layer = el.closest('[data-layered-section]') as HTMLElement | null
+      const stack = layer?.parentElement
+      const vh = window.innerHeight || 900
+
+      let layerFlowTop = el.getBoundingClientRect().top + window.scrollY
+      let layerHeight = el.offsetHeight || 600
+
+      if (layer && stack) {
+        const stackTop = stack.getBoundingClientRect().top + window.scrollY
+        let precedingHeight = 0
+        for (const child of Array.from(stack.children)) {
+          if (child === layer) break
+          precedingHeight += (child as HTMLElement).offsetHeight || 0
+        }
+        layerFlowTop = stackTop + precedingHeight
+        layerHeight = layer.offsetHeight || layerHeight
+      }
+
+      const p0 = Math.max(0, layerFlowTop - vh * 0.95)
+      const p1 = Math.max(p0 + 120, layerFlowTop - vh * 0.2)
+      const p2 = Math.max(p1 + 120, layerFlowTop + Math.max(0, layerHeight - vh) + vh * 0.12)
+      const p3 = Math.max(p2 + 120, layerFlowTop + layerHeight - vh * 0.15)
+
+      setScrollBounds((prev) =>
+        prev[0] === p0 && prev[1] === p1 && prev[2] === p2 && prev[3] === p3 ? prev : [p0, p1, p2, p3]
+      )
+    }
+
+    updateBounds()
+    window.addEventListener('resize', updateBounds, { passive: true })
+
+    let resizeObserver: ResizeObserver | undefined
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(updateBounds)
+      resizeObserver.observe(el)
+    }
+
+    return () => {
+      resizeObserver?.disconnect()
+      window.removeEventListener('resize', updateBounds)
+    }
+  }, [])
+
+  const { scrollY } = useScroll()
+  const scrollProgress = useTransform(scrollY, scrollBounds, [0, 1, 1, 0])
+
+  // Directional horizontal arrival: top row (01, 02) first, bottom row (03, 04) staggered
+  const topTravel = isMobile ? 140 : 400
+  const bottomTravel = isMobile ? 160 : 440
+  const card0X = useTransform(scrollProgress, [0, 0.55], [-topTravel, 0])
+  const card1X = useTransform(scrollProgress, [0, 0.55], [topTravel, 0])
+  const card2X = useTransform(scrollProgress, [0.16, 0.72], [-bottomTravel, 0])
+  const card3X = useTransform(scrollProgress, [0.16, 0.72], [bottomTravel, 0])
+
+  const card0Opacity = useTransform(scrollProgress, [0, 0.45], [0.15, 1])
+  const card1Opacity = useTransform(scrollProgress, [0, 0.45], [0.15, 1])
+  const card2Opacity = useTransform(scrollProgress, [0.16, 0.6], [0.15, 1])
+  const card3Opacity = useTransform(scrollProgress, [0.16, 0.6], [0.15, 1])
+
+  const card0Scale = useTransform(scrollProgress, [0, 0.55], [0.96, 1])
+  const card1Scale = useTransform(scrollProgress, [0, 0.55], [0.96, 1])
+  const card2Scale = useTransform(scrollProgress, [0.16, 0.72], [0.96, 1])
+  const card3Scale = useTransform(scrollProgress, [0.16, 0.72], [0.96, 1])
+
+  const cardMotionStyles = [
+    { x: card0X, opacity: card0Opacity, scale: card0Scale },
+    { x: card1X, opacity: card1Opacity, scale: card1Scale },
+    { x: card2X, opacity: card2Opacity, scale: card2Scale },
+    { x: card3X, opacity: card3Opacity, scale: card3Scale },
+  ]
+
+  // Central Veritas RAG Core element descends from above
+  const coreY = useTransform(scrollProgress, [0.08, 0.62], [-110, 0])
+  const coreScale = useTransform(scrollProgress, [0.08, 0.62], [0.92, 1])
+  const coreOpacity = useTransform(scrollProgress, [0.08, 0.52], [0.15, 1])
+
+  // Subtle processor-chip green data-flow connections
+  const traceProgress = useTransform(scrollProgress, [0.55, 0.88], [0, 1])
+  const traceOpacity = useTransform(scrollProgress, [0.5, 0.7], [0, 0.48])
+  const pulseOffset = useTransform(scrollProgress, [0.64, 0.98], [0.08, -0.94])
+  const pulseOpacity = useTransform(scrollProgress, [0.62, 0.74, 0.9, 1], [0, 0.78, 0.78, 0])
 
   const activePersona = PERSONAS.find((p) => p.id === activePersonaId) || null
 
@@ -145,49 +260,114 @@ export function UseCases() {
           className="relative max-w-5xl mx-auto"
           style={{ perspective: '1100px' }}
         >
-          {/* ─── Central "Veritas RAG Core" Platform Node (Desktop Anchor) ─── */}
-          <div className="hidden lg:flex absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none items-center justify-center">
-            {/* Outer ambient glow based on hovered persona */}
-            <motion.div
-              className="w-40 h-40 rounded-3xl -z-10 blur-2xl absolute"
-              animate={{
-                backgroundColor: activePersona ? activePersona.glowColor : 'rgba(15, 118, 110, 0.08)',
-                scale: activePersona ? 1.15 : 1,
-              }}
-              transition={{ duration: 0.4 }}
-            />
-
-            {/* Platform Core Housing */}
-            <motion.div
-              animate={{
-                borderColor: activePersona ? 'rgba(15, 118, 110, 0.45)' : 'hsl(var(--border))',
-                scale: activePersona ? 1.04 : 1,
-              }}
-              transition={{ duration: 0.3 }}
-              className="w-36 h-36 rounded-3xl bg-surface/90 backdrop-blur-xl border-2 p-3 shadow-[0_8px_32px_rgba(15,23,42,0.08)] flex flex-col items-center justify-center text-center relative overflow-hidden"
+          {/* ─── 4-Card Grid + Geometric-Center Anchor & Data-Flow Traces ─── */}
+          <div ref={matrixRef} className="relative">
+            {/* Subtle Processor-Chip Green Data-Flow Connections (Desktop Overlay) */}
+            <svg
+              viewBox="0 0 1000 600"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+              className="hidden lg:block absolute inset-0 w-full h-full pointer-events-none z-[15]"
             >
-              {/* Inner subtle pulse line */}
-              <div className="w-8 h-8 rounded-xl bg-teal-500/10 border border-teal-600/30 flex items-center justify-center text-teal-700 dark:text-teal-400 mb-1.5">
-                <Cpu className="w-4 h-4" />
-              </div>
-              <span className="text-xs font-bold font-mono tracking-tight text-foreground leading-none">
-                VERITAS RAG
-              </span>
-              <span className="text-[10px] font-mono text-muted-foreground mt-0.5 leading-tight">
-                Reliability Layer
-              </span>
+              <defs>
+                <filter id="veritas-spark-glow" x="-10%" y="-10%" width="120%" height="120%">
+                  <feGaussianBlur stdDeviation="1.2" result="blur" />
+                  <feMerge>
+                    <feMergeNode in="blur" />
+                    <feMergeNode in="SourceGraphic" />
+                  </feMerge>
+                </filter>
+              </defs>
 
-              <div className="mt-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-teal-500/10 border border-teal-600/20 text-[9px] font-mono font-medium text-teal-700 dark:text-teal-400">
-                <span className="w-1 h-1 rounded-full bg-teal-600 animate-pulse" />
-                <span>ACTIVE FLEET</span>
-              </div>
-            </motion.div>
-          </div>
+              {ENERGY_TRACES.map((trace) => (
+                <g key={trace.id}>
+                  {/* Delicate PCB-style green trace */}
+                  <motion.path
+                    d={trace.path}
+                    fill="none"
+                    stroke="#0f766e"
+                    strokeWidth="1"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    style={
+                      shouldReduceMotion
+                        ? { pathLength: 1, opacity: 0.32 }
+                        : { pathLength: traceProgress, opacity: traceOpacity }
+                    }
+                  />
+                  {/* Tiny luminous data spark traveling from center toward card */}
+                  {!shouldReduceMotion && (
+                    <motion.path
+                      d={trace.path}
+                      fill="none"
+                      stroke="#10b981"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      filter="url(#veritas-spark-glow)"
+                      pathLength={1}
+                      strokeDasharray="0.06 1"
+                      style={{
+                        strokeDashoffset: pulseOffset,
+                        opacity: pulseOpacity,
+                      }}
+                    />
+                  )}
+                </g>
+              ))}
+            </svg>
 
-          {/* ─── 2x2 Interactive Roles Grid ─── */}
-          <FadeUp yOffset={16} delay={0.1}>
+            {/* ─── Central "Veritas RAG Core" Platform Node (Exact 4-Card Geometric Center) ─── */}
+            <div className="hidden lg:flex absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-[52%] z-20 pointer-events-none items-center justify-center">
+              <motion.div
+                style={
+                  shouldReduceMotion
+                    ? undefined
+                    : { y: coreY, scale: coreScale, opacity: coreOpacity }
+                }
+                className="relative flex items-center justify-center"
+              >
+                {/* Outer ambient glow based on hovered persona */}
+                <motion.div
+                  className="w-40 h-40 rounded-3xl -z-10 blur-2xl absolute"
+                  animate={{
+                    backgroundColor: activePersona ? activePersona.glowColor : 'rgba(15, 118, 110, 0.08)',
+                    scale: activePersona ? 1.15 : 1,
+                  }}
+                  transition={{ duration: 0.4 }}
+                />
+
+                {/* Platform Core Housing */}
+                <motion.div
+                  animate={{
+                    borderColor: activePersona ? 'rgba(15, 118, 110, 0.45)' : 'hsl(var(--border))',
+                    scale: activePersona ? 1.04 : 1,
+                  }}
+                  transition={{ duration: 0.3 }}
+                  className="w-36 h-36 rounded-3xl bg-surface/90 backdrop-blur-xl border-2 p-3 shadow-[0_8px_32px_rgba(15,23,42,0.08)] flex flex-col items-center justify-center text-center relative overflow-hidden"
+                >
+                  {/* Inner subtle pulse line */}
+                  <div className="w-8 h-8 rounded-xl bg-teal-500/10 border border-teal-600/30 flex items-center justify-center text-teal-700 dark:text-teal-400 mb-1.5">
+                    <Cpu className="w-4 h-4" />
+                  </div>
+                  <span className="text-xs font-bold font-mono tracking-tight text-foreground leading-none">
+                    VERITAS RAG
+                  </span>
+                  <span className="text-[10px] font-mono text-muted-foreground mt-0.5 leading-tight">
+                    Reliability Layer
+                  </span>
+
+                  <div className="mt-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-teal-500/10 border border-teal-600/20 text-[9px] font-mono font-medium text-teal-700 dark:text-teal-400">
+                    <span className="w-1 h-1 rounded-full bg-teal-600 animate-pulse" />
+                    <span>ACTIVE FLEET</span>
+                  </div>
+                </motion.div>
+              </motion.div>
+            </div>
+
+            {/* ─── 2x2 Interactive Roles Grid ─── */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-14 relative z-10">
-            {PERSONAS.map((persona) => {
+            {PERSONAS.map((persona, index) => {
               const isHovered = activePersonaId === persona.id
               const isAnyHovered = activePersonaId !== null
               const isQuiet = isAnyHovered && !isHovered
@@ -196,6 +376,10 @@ export function UseCases() {
               return (
                 <motion.div
                   key={persona.id}
+                  style={shouldReduceMotion ? undefined : cardMotionStyles[index]}
+                  className="flex"
+                >
+                <motion.div
                   role="button"
                   tabIndex={0}
                   aria-label={`${persona.title}: ${persona.description}`}
@@ -213,7 +397,7 @@ export function UseCases() {
                         }
                   }
                   className={cn(
-                    'group relative rounded-2xl p-6 md:p-8 text-left transition-all duration-300 select-none cursor-pointer',
+                    'w-full group relative rounded-2xl p-6 md:p-8 text-left transition-all duration-300 select-none cursor-pointer',
                     'bg-surface/85 backdrop-blur-md border',
                     isHovered
                       ? 'border-teal-600/50 shadow-[0_16px_40px_rgba(15,118,110,0.12)] bg-surface'
@@ -313,10 +497,11 @@ export function UseCases() {
                     </div>
                   </div>
                 </motion.div>
+                </motion.div>
               )
             })}
+            </div>
           </div>
-        </FadeUp>
 
           {/* ─── Bottom Alignment Banner ─── */}
           <div className="mt-12 md:mt-16 bg-surface/50 backdrop-blur-xs rounded-2xl p-6 border border-border/60 flex flex-col sm:flex-row items-center justify-between gap-4 text-center sm:text-left">

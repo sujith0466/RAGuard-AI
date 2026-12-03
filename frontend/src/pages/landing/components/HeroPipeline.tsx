@@ -5,6 +5,7 @@ import {
   Search, BrainCircuit, ShieldCheck, CheckCircle2,
 } from 'lucide-react'
 import { cn } from '@/utils/cn'
+import { useScrollVelocity } from '@/components/motion/ScrollVelocityContext'
 
 const PIPELINE_NODES = [
   {
@@ -83,6 +84,8 @@ export function HeroPipeline({ className }: { className?: string }) {
   const [isInView, setIsInView] = useState(true)
   const containerRef = useRef<HTMLDivElement>(null)
   const shouldReduceMotion = useReducedMotion()
+  const isFastScrolling = useScrollVelocity()
+  const animateActive = !shouldReduceMotion && isInView && !isFastScrolling
 
   useEffect(() => {
     const el = containerRef.current
@@ -99,12 +102,12 @@ export function HeroPipeline({ className }: { className?: string }) {
   }, [])
 
   useEffect(() => {
-    if (shouldReduceMotion || !isInView) return
+    if (!animateActive) return
     const interval = setInterval(() => {
       setActiveNode((prev) => (prev + 1) % PIPELINE_NODES.length)
     }, CYCLE_DURATION * 1000)
     return () => clearInterval(interval)
-  }, [shouldReduceMotion, isInView])
+  }, [animateActive])
 
   const displayActive = hoveredNode !== null ? hoveredNode : activeNode
   const activeData = PIPELINE_NODES[displayActive]
@@ -154,7 +157,7 @@ export function HeroPipeline({ className }: { className?: string }) {
               transition={{ duration: 0.5, ease: 'easeInOut' }}
             />
             {/* Traveling particle */}
-            {!shouldReduceMotion && isInView && (
+            {animateActive && (
               <motion.div
                 className="absolute top-0 h-full w-8 rounded-full"
                 style={{
@@ -238,7 +241,7 @@ export function HeroPipeline({ className }: { className?: string }) {
                       </motion.div>
                     )}
                     {/* Active pulse ring */}
-                    {isActive && !shouldReduceMotion && isInView && (
+                    {isActive && animateActive && (
                       <motion.div
                         className="absolute inset-0 rounded-lg"
                         style={{ border: `2px solid ${node.color}` }}
@@ -304,7 +307,7 @@ export function HeroPipeline({ className }: { className?: string }) {
         {/* Outer glow effect */}
         <motion.div
           className="absolute inset-0 rounded-2xl -z-10 blur-2xl"
-          animate={!shouldReduceMotion && isInView ? { opacity: [0.15, 0.25, 0.15] } : { opacity: 0.18 }}
+          animate={animateActive ? { opacity: [0.15, 0.25, 0.15] } : { opacity: 0.18 }}
           transition={{ duration: 4, repeat: Infinity, ease: 'easeInOut' }}
           style={{ background: `radial-gradient(ellipse at center, ${activeData.color}30 0%, transparent 70%)` }}
         />

@@ -32,7 +32,10 @@ export function LandingBackground() {
   }, [])
 
   return (
-    <div className="fixed inset-0 z-[-10] bg-[#FCFBF9]">
+    <div
+      className="fixed inset-0 z-[-10] bg-[#FCFBF9]"
+      style={{ visibility: isOccluded ? 'hidden' : 'visible' }}
+    >
       <AmbientGradient paused={isOccluded} />
 
       {/* 3D Focal Architectural Background */}

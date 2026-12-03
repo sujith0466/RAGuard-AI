@@ -16,7 +16,7 @@ function DashboardMockup() {
   return (
     <div className="w-full h-full flex bg-surface/50 text-foreground overflow-hidden">
       {/* Sidebar */}
-      <div className="w-48 border-r border-border/50 bg-background/50 p-4 flex flex-col space-y-4">
+      <div className="hidden md:flex w-48 border-r border-border/50 bg-background/50 p-4 flex-col space-y-4">
         <div className="h-6 w-24 bg-border/50 rounded animate-pulse" />
         <div className="space-y-2 mt-4">
           {[...Array(5)].map((_, i) => (
@@ -28,28 +28,28 @@ function DashboardMockup() {
         </div>
       </div>
       {/* Content */}
-      <div className="flex-1 p-6 flex flex-col space-y-6">
-        <div className="flex justify-between items-center">
-          <h4 className="font-semibold text-lg">System Overview</h4>
-          <div className="flex items-center space-x-2 text-xs font-medium text-success bg-success/10 px-2 py-1 rounded-full">
+      <div className="flex-1 p-3.5 sm:p-6 flex flex-col space-y-4 sm:space-y-6 overflow-y-auto sm:overflow-hidden">
+        <div className="flex justify-between items-center gap-2">
+          <h4 className="font-semibold text-base sm:text-lg">System Overview</h4>
+          <div className="flex items-center space-x-1.5 sm:space-x-2 text-[11px] sm:text-xs font-medium text-success bg-success/10 px-2 py-1 rounded-full shrink-0">
             <Activity className="w-3 h-3" />
             <span>All Systems Operational</span>
           </div>
         </div>
 
         {/* KPIs */}
-        <div className="grid grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-4">
           {[
             { label: 'Active Documents', val: '12,403', trend: '+14%', icon: FileText, color: 'text-blue-500' },
             { label: 'Avg Pipeline Latency', val: '1.2s', trend: '-200ms', icon: Clock, color: 'text-amber-500' },
             { label: 'Grounding Accuracy', val: '99.8%', trend: '+0.2%', icon: ShieldCheck, color: 'text-success' },
           ].map((kpi, i) => (
-            <div key={i} className="p-4 rounded-xl border border-border/50 bg-background shadow-[0_1px_3px_rgba(15,23,42,0.05),0_4px_10px_-4px_rgba(15,23,42,0.06)]">
-              <div className="flex justify-between items-start mb-2">
-                <kpi.icon className={`w-5 h-5 ${kpi.color} opacity-80`} />
+            <div key={i} className="p-3 sm:p-4 rounded-xl border border-border/50 bg-background shadow-[0_1px_3px_rgba(15,23,42,0.05),0_4px_10px_-4px_rgba(15,23,42,0.06)]">
+              <div className="flex justify-between items-start mb-1.5 sm:mb-2">
+                <kpi.icon className={`w-4 h-4 sm:w-5 sm:h-5 ${kpi.color} opacity-80`} />
                 <span className="text-[10px] font-bold text-success bg-success/10 px-1.5 py-0.5 rounded">{kpi.trend}</span>
               </div>
-              <div className="text-2xl font-bold">{kpi.val}</div>
+              <div className="text-xl sm:text-2xl font-bold">{kpi.val}</div>
               <div className="text-xs text-muted-foreground">{kpi.label}</div>
             </div>
           ))}
@@ -94,7 +94,7 @@ function ChatMockup() {
           <span className="text-xs bg-primary/10 text-primary px-2 py-0.5 rounded-full font-medium">Model: GPT-4o</span>
         </div>
 
-        <div className="flex-1 p-6 space-y-6 overflow-hidden flex flex-col justify-end">
+        <div className="flex-1 p-3.5 sm:p-6 space-y-4 sm:space-y-6 overflow-y-auto sm:overflow-hidden flex flex-col justify-end">
           {/* User Message */}
           <div className="flex justify-end">
             <div className="bg-surface border border-border/40 px-4 py-3 rounded-2xl rounded-tr-sm max-w-[80%] shadow-sm">
@@ -112,12 +112,15 @@ function ChatMockup() {
                 A recent addendum added in March 2026 specifies that vector synchronization delays exceeding 5 minutes will now trigger SLA credits <span className="bg-primary/20 text-primary px-1 rounded text-xs cursor-pointer">Policy_Addendum.md [2]</span>.
               </p>
 
-              <div className="mt-3 flex gap-2">
+              <div className="mt-3 flex flex-wrap gap-2">
                 <span className="inline-flex items-center text-[10px] bg-background border border-border/60 px-2 py-1 rounded shadow-sm hover:border-primary/50 cursor-pointer">
                   <CheckCircle2 className="w-3 h-3 text-success mr-1"/> High Confidence (98%)
                 </span>
                 <span className="inline-flex items-center text-[10px] bg-background border border-border/60 px-2 py-1 rounded shadow-sm">
                   <Cpu className="w-3 h-3 text-muted-foreground mr-1"/> 842ms
+                </span>
+                <span className="lg:hidden inline-flex items-center text-[10px] bg-primary/10 border border-primary/20 text-primary px-2 py-1 rounded">
+                  <ShieldCheck className="w-3 h-3 mr-1"/> Verified · 94% Semantic
                 </span>
               </div>
             </div>
@@ -138,7 +141,7 @@ function ChatMockup() {
       </div>
 
       {/* Reasoning Panel */}
-      <div className="w-64 bg-surface/30 p-4 flex flex-col space-y-4">
+      <div className="hidden lg:flex w-64 bg-surface/30 p-4 flex-col space-y-4">
         <h5 className="text-xs font-semibold uppercase text-muted-foreground tracking-wider mb-2">Retrieval Reasoning</h5>
 
         <div className="space-y-3">
@@ -170,7 +173,7 @@ function KBMockup() {
   return (
     <div className="w-full h-full flex bg-background text-foreground overflow-hidden">
       {/* Folder Tree */}
-      <div className="w-48 border-r border-border/50 bg-surface/30 p-3 flex flex-col">
+      <div className="hidden md:flex w-48 border-r border-border/50 bg-surface/30 p-3 flex-col">
         <div className="relative mb-4">
           <Search className="w-3 h-3 absolute left-2 top-1.5 text-muted-foreground" />
           <div className="h-6 bg-background border border-border rounded w-full pl-6 text-[10px] flex items-center text-muted-foreground/50">Search vault...</div>
@@ -234,7 +237,7 @@ function KBMockup() {
       </div>
 
       {/* Metadata Panel */}
-      <div className="w-56 border-l border-border/50 bg-surface/30 p-4 text-xs">
+      <div className="hidden lg:block w-56 border-l border-border/50 bg-surface/30 p-4 text-xs">
         <h5 className="font-semibold mb-4 text-sm">Metadata</h5>
 
         <div className="space-y-4">
@@ -265,22 +268,22 @@ function KBMockup() {
 
 function AnalyticsMockup() {
   return (
-    <div className="w-full h-full p-6 bg-background text-foreground flex flex-col space-y-4">
-      <div className="flex justify-between items-center mb-2">
-        <h4 className="font-semibold text-lg">System Reliability Analytics</h4>
-        <div className="text-xs bg-surface border border-border px-2 py-1 rounded">Last 30 Days</div>
+    <div className="w-full h-full p-3.5 sm:p-6 bg-background text-foreground flex flex-col space-y-4 overflow-y-auto sm:overflow-hidden">
+      <div className="flex justify-between items-center mb-1 sm:mb-2 gap-2">
+        <h4 className="font-semibold text-base sm:text-lg">System Reliability Analytics</h4>
+        <div className="text-xs bg-surface border border-border px-2 py-1 rounded shrink-0">Last 30 Days</div>
       </div>
 
-      <div className="grid grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-4">
         {[
           { label: 'Overall Reliability Score', val: '98.5', type: 'score' },
           { label: 'Hallucination Rate', val: '0.4%', type: 'good' },
           { label: 'Avg Retrieval Confidence', val: '92%', type: 'good' },
           { label: 'Anomalous Queries', val: '12', type: 'warn' },
         ].map((k, i) => (
-          <div key={i} className="bg-surface/50 border border-border/60 p-4 rounded-xl shadow-sm">
-            <div className="text-xs text-muted-foreground mb-2">{k.label}</div>
-            <div className={cn("text-2xl font-bold",
+          <div key={i} className="bg-surface/50 border border-border/60 p-3 sm:p-4 rounded-xl shadow-sm">
+            <div className="text-[11px] sm:text-xs text-muted-foreground mb-1 sm:mb-2">{k.label}</div>
+            <div className={cn("text-xl sm:text-2xl font-bold",
               k.type === 'score' ? 'text-primary' :
               k.type === 'good' ? 'text-success' : 'text-amber-500'
             )}>{k.val}</div>
@@ -288,14 +291,14 @@ function AnalyticsMockup() {
         ))}
       </div>
 
-      <div className="flex-1 grid grid-cols-3 gap-4">
+      <div className="flex-1 grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
         {/* Main Chart */}
-        <div className="col-span-2 bg-surface/30 border border-border/50 rounded-xl p-4 flex flex-col">
-          <div className="text-sm font-medium mb-4">Query Volume vs Hallucination Interventions</div>
-          <div className="flex-1 flex items-end justify-between px-2 pt-4 relative border-b border-l border-border/50">
+        <div className="md:col-span-2 bg-surface/30 border border-border/50 rounded-xl p-3 sm:p-4 flex flex-col min-h-[140px]">
+          <div className="text-xs sm:text-sm font-medium mb-3 sm:mb-4">Query Volume vs Hallucination Interventions</div>
+          <div className="flex-1 flex items-end justify-between px-1 sm:px-2 pt-4 relative border-b border-l border-border/50">
             {/* Fake bar chart */}
             {[40, 55, 30, 70, 60, 85, 90, 75, 50, 65, 80, 95].map((h, i) => (
-              <div key={i} className="w-8 flex flex-col justify-end items-center group relative">
+              <div key={i} className="w-3 sm:w-5 md:w-8 flex flex-col justify-end items-center group relative">
                 <div className="w-full bg-primary/20 hover:bg-primary/40 rounded-t-sm transition-colors" style={{ height: `${h}%` }}>
                   <div className="w-full bg-danger hover:bg-danger/80 rounded-t-sm transition-colors" style={{ height: `${Math.max(2, h * 0.05)}%` }} />
                 </div>
@@ -385,7 +388,7 @@ export function ProductShowcase() {
         <div ref={windowRef}>
           <FadeUp delay={0.2} duration={0.8}>
             <motion.div style={{ y: shouldReduceMotion ? 0 : windowY }}>
-              <div className="relative mx-auto max-w-5xl rounded-xl md:rounded-2xl border border-border/80 dark:border-white/15 bg-gradient-to-br from-surface/90 to-surface-elevated/90 backdrop-blur-xl shadow-[0_2px_6px_-1px_rgba(15,23,42,0.06),0_20px_44px_-12px_rgba(15,23,42,0.16),0_36px_72px_-20px_hsl(var(--primary)/0.16)] dark:shadow-[0_2px_8px_-1px_rgba(0,0,0,0.45),0_24px_48px_-12px_rgba(0,0,0,0.65),0_0_48px_-14px_hsl(var(--primary)/0.22)] overflow-hidden aspect-[16/10] md:aspect-[16/9] ring-1 ring-black/[0.04] dark:ring-white/10 group">
+              <div className="relative mx-auto max-w-5xl rounded-xl md:rounded-2xl border border-border/80 dark:border-white/15 bg-gradient-to-br from-surface/90 to-surface-elevated/90 backdrop-blur-xl shadow-[0_2px_6px_-1px_rgba(15,23,42,0.06),0_20px_44px_-12px_rgba(15,23,42,0.16),0_36px_72px_-20px_hsl(var(--primary)/0.16)] dark:shadow-[0_2px_8px_-1px_rgba(0,0,0,0.45),0_24px_48px_-12px_rgba(0,0,0,0.65),0_0_48px_-14px_hsl(var(--primary)/0.22)] overflow-hidden min-h-[380px] sm:min-h-0 sm:aspect-[16/10] md:aspect-[16/9] ring-1 ring-black/[0.04] dark:ring-white/10 group">
 
             {/* Mac window header - Enhanced */}
             <div className="absolute top-0 w-full h-11 border-b border-border/60 bg-gradient-to-b from-surface/95 to-surface/65 flex items-center px-4 space-x-3 z-30 shadow-[inset_0_1px_0_rgba(255,255,255,0.6),0_1px_3px_rgba(15,23,42,0.05)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_1px_3px_rgba(0,0,0,0.25)] backdrop-blur-md">

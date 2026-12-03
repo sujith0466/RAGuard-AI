@@ -4,6 +4,7 @@ import { Footer } from '@/components/landing/Footer'
 import { Outlet, useLocation } from 'react-router-dom'
 import { MarketingThemeProvider } from '@/providers/MarketingThemeProvider'
 import { LandingBackground } from '@/components/landing/background/LandingBackground'
+import { ScrollVelocityProvider } from '@/components/motion/ScrollVelocityContext'
 
 export function LandingLayout() {
   const location = useLocation()
@@ -21,7 +22,9 @@ export function LandingLayout() {
         <LandingBackground />
         <Navbar />
         <main className="flex-1 flex flex-col relative z-0">
-          <Outlet />
+          <ScrollVelocityProvider>
+            <Outlet />
+          </ScrollVelocityProvider>
         </main>
         {!isLandingHome && <Footer />}
       </div>

@@ -122,7 +122,7 @@ export function HeroSection() {
             {/* Social proof numbers */}
             <motion.div
               variants={shouldReduceMotion ? reducedItemVariants : itemVariants}
-              className="flex items-center gap-6 pt-2 border-t border-border/40 w-full"
+              className="flex flex-wrap items-center gap-x-6 gap-y-3 pt-2 border-t border-border/40 w-full"
             >
               {[
                 { value: '10k+', label: 'Documents indexed' },

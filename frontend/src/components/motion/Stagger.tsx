@@ -1,6 +1,7 @@
 import { motion, useReducedMotion, Variants } from 'framer-motion'
 import { cn } from '@/utils/cn'
 import { Children, isValidElement } from 'react'
+import { useScrollVelocity } from './ScrollVelocityContext'
 
 interface StaggerProps {
   children: React.ReactNode
@@ -16,7 +17,7 @@ const itemVariants: Variants = {
 
 const reducedItemVariants: Variants = {
   hidden: { opacity: 0 },
-  show: { opacity: 1 }
+  show: { opacity: 1, transition: { duration: 0 } }
 }
 
 export function Stagger({
@@ -26,14 +27,16 @@ export function Stagger({
   initialDelay = 0
 }: StaggerProps) {
   const shouldReduceMotion = useReducedMotion()
+  const isFastScrolling = useScrollVelocity()
+  const skipMotion = Boolean(shouldReduceMotion || isFastScrolling)
 
   const containerVariants: Variants = {
-    hidden: { opacity: 0 },
+    hidden: { opacity: skipMotion ? 1 : 0 },
     show: {
       opacity: 1,
       transition: {
-        staggerChildren: shouldReduceMotion ? 0 : staggerDelay,
-        delayChildren: initialDelay,
+        staggerChildren: skipMotion ? 0 : staggerDelay,
+        delayChildren: skipMotion ? 0 : initialDelay,
       }
     }
   }
@@ -43,7 +46,7 @@ export function Stagger({
   return (
     <motion.div
       variants={containerVariants}
-      initial="hidden"
+      initial={skipMotion ? "show" : "hidden"}
       whileInView="show"
       viewport={{ once: true, margin: "-50px" }}
       className={cn(className)}
@@ -51,7 +54,7 @@ export function Stagger({
       {Children.map(children, child => {
         if (!isValidElement(child)) return child
         return (
-          <motion.div variants={shouldReduceMotion ? reducedItemVariants : itemVariants}>
+          <motion.div variants={skipMotion ? reducedItemVariants : itemVariants}>
             {child}
           </motion.div>
         )

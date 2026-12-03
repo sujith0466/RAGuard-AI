@@ -1,9 +1,75 @@
-import { Shield } from 'lucide-react'
+import { useEffect, useRef } from 'react'
+import { ArrowUp, Shield } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { motion, useReducedMotion } from 'framer-motion'
 import { FadeUp } from '@/components/motion/FadeUp'
 import { Stagger } from '@/components/motion/Stagger'
 
 export function Footer() {
+  const shouldReduceMotion = useReducedMotion()
+  const cleanupRef = useRef<(() => void) | null>(null)
+
+  useEffect(() => {
+    return () => {
+      cleanupRef.current?.()
+    }
+  }, [])
+
+  const handleBackToTop = () => {
+    cleanupRef.current?.()
+
+    if (window.location.hash) {
+      window.history.pushState(null, '', `${window.location.pathname}${window.location.search}`)
+    }
+
+    const heroEl = document.querySelector('[data-layered-section="hero"]') as HTMLElement | null
+    const stackEl = heroEl?.parentElement
+    const heroTop = stackEl
+      ? Math.max(0, Math.round(stackEl.getBoundingClientRect().top + window.scrollY))
+      : 0
+
+    if (shouldReduceMotion) {
+      window.scrollTo({ top: heroTop, left: 0, behavior: 'auto' })
+      return
+    }
+
+    window.scrollTo({
+      top: heroTop,
+      left: 0,
+      behavior: 'smooth',
+    })
+
+    // One-shot, user-input-cancellable verification in case sticky unpinning or
+    // browser scroll-anchoring stalls smooth scroll before reaching the Hero start.
+    let fallbackTimer: ReturnType<typeof setTimeout> | undefined
+    const cleanup = () => {
+      if (fallbackTimer !== undefined) {
+        clearTimeout(fallbackTimer)
+        fallbackTimer = undefined
+      }
+      window.removeEventListener('scrollend', onScrollEnd)
+      window.removeEventListener('wheel', cleanup)
+      window.removeEventListener('touchstart', cleanup)
+      window.removeEventListener('pointerdown', cleanup)
+      window.removeEventListener('keydown', cleanup)
+      cleanupRef.current = null
+    }
+
+    const onScrollEnd = () => {
+      if (Math.abs(window.scrollY - heroTop) > 4) {
+        window.scrollTo({ top: heroTop, left: 0, behavior: 'auto' })
+      }
+      cleanup()
+    }
+
+    cleanupRef.current = cleanup
+    window.addEventListener('scrollend', onScrollEnd, { once: true })
+    window.addEventListener('wheel', cleanup, { passive: true, once: true })
+    window.addEventListener('touchstart', cleanup, { passive: true, once: true })
+    window.addEventListener('pointerdown', cleanup, { passive: true, once: true })
+    window.addEventListener('keydown', cleanup, { passive: true, once: true })
+    fallbackTimer = setTimeout(onScrollEnd, 1600)
+  }
   const footerSections = [
     {
       title: 'Platform',
@@ -44,9 +110,9 @@ export function Footer() {
   ]
 
   return (
-    <footer className="bg-background border-t border-border/40 pt-20 pb-10">
+    <footer className="bg-background pt-10 pb-8">
       <div className="container mx-auto px-4 md:px-8 max-w-7xl">
-        <Stagger className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-8 lg:gap-12 mb-16" staggerDelay={0.1}>
+        <Stagger className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-8 lg:gap-12 mb-8" staggerDelay={0.1}>
           {/* Brand Column */}
           <FadeUp className="col-span-2 lg:col-span-1 flex flex-col items-start" yOffset={20}>
             <Link to="/" className="flex items-center space-x-2.5 outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-md mb-6">
@@ -82,14 +148,29 @@ export function Footer() {
 
         {/* Bottom Bar */}
         <FadeUp delay={0.3} yOffset={10}>
-          <div className="flex flex-col md:flex-row items-center justify-between pt-8 border-t border-border/40">
-            <p className="text-sm text-muted-foreground mb-4 md:mb-0">
+          <div className="flex flex-col md:flex-row items-center justify-between pt-6 border-t border-border/40 gap-4">
+            <p className="text-sm text-muted-foreground">
               © {new Date().getFullYear()} Veritas RAG, Inc. All rights reserved.
             </p>
-            <div className="flex items-center space-x-6">
+            <div className="flex items-center gap-6">
               <Link to="/terms" className="text-sm text-muted-foreground hover:text-foreground transition-colors">Terms</Link>
               <Link to="/privacy" className="text-sm text-muted-foreground hover:text-foreground transition-colors">Privacy</Link>
               <Link to="/security" className="text-sm text-muted-foreground hover:text-foreground transition-colors">Security</Link>
+              <motion.button
+                type="button"
+                onClick={handleBackToTop}
+                aria-label="Back to top"
+                title="Back to top"
+                initial={shouldReduceMotion ? false : { opacity: 0, scale: 0.9 }}
+                whileInView={{ opacity: 1, scale: 1 }}
+                viewport={{ once: true }}
+                transition={{ duration: shouldReduceMotion ? 0 : 0.35, ease: 'easeOut' }}
+                whileHover={shouldReduceMotion ? undefined : { y: -2 }}
+                whileTap={shouldReduceMotion ? undefined : { scale: 0.95 }}
+                className="group ml-3 inline-flex h-11 w-11 items-center justify-center rounded-full border border-border/60 bg-surface/80 text-muted-foreground transition-colors duration-200 hover:border-primary/50 hover:bg-primary/10 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <ArrowUp className="h-[18px] w-[18px] transition-transform duration-200 group-hover:-translate-y-0.5" />
+              </motion.button>
             </div>
           </div>
         </FadeUp>

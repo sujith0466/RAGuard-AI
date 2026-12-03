@@ -111,9 +111,9 @@ export function LandingPage() {
     }
   }, [location.hash])
 
-  // 2. Persist scroll position during scrolling and before page unload
+  // 2. Persist scroll position with a trailing debounce during scrolling and on unmount/unload
   useEffect(() => {
-    let ticking = false
+    let debounceTimer: ReturnType<typeof setTimeout> | undefined
 
     const saveScroll = () => {
       // Only persist once initialized or when user has engaged with the page
@@ -131,16 +131,20 @@ export function LandingPage() {
 
     const onScroll = () => {
       userInteractedRef.current = true
-      if (!ticking) {
-        window.requestAnimationFrame(() => {
-          saveScroll()
-          ticking = false
-        })
-        ticking = true
+      if (debounceTimer !== undefined) {
+        clearTimeout(debounceTimer)
       }
+      debounceTimer = setTimeout(() => {
+        debounceTimer = undefined
+        saveScroll()
+      }, 180)
     }
 
     const onBeforeUnload = () => {
+      if (debounceTimer !== undefined) {
+        clearTimeout(debounceTimer)
+        debounceTimer = undefined
+      }
       saveScroll()
     }
 
@@ -148,6 +152,10 @@ export function LandingPage() {
     window.addEventListener('beforeunload', onBeforeUnload)
 
     return () => {
+      if (debounceTimer !== undefined) {
+        clearTimeout(debounceTimer)
+        saveScroll()
+      }
       window.removeEventListener('scroll', onScroll)
       window.removeEventListener('beforeunload', onBeforeUnload)
     }
