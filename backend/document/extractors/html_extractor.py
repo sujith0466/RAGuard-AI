@@ -88,13 +88,13 @@ class HtmlExtractor(BaseExtractor):
         target_tags = {"h1", "h2", "h3", "h4", "h5", "h6", "p", "li", "blockquote", "td", "th", "dt", "dd"}
         for el in body.iter():
             tag = el.tag.lower() if isinstance(el.tag, str) else ""
-            if tag in target_tags:
-                text = (el.text or "").strip()
+            if tag in target_tags and not any(
+                (isinstance(p.tag, str) and p.tag.lower() in target_tags)
+                for p in el.iterancestors()
+            ):
+                text = (el.text_content() or "").strip()
                 if text:
                     text_blocks.append(text)
-                tail = (el.tail or "").strip()
-                if tail:
-                    text_blocks.append(tail)
 
         if not text_blocks:
             full_text = body.text_content()

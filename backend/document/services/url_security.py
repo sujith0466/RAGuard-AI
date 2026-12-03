@@ -19,6 +19,7 @@ Provides cryptographic and network-level security boundaries for remote URL inge
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 import ipaddress
 import socket
@@ -307,39 +308,29 @@ class SSRFSafeUrlValidator:
 
         errors: list[str] = []
 
-        # Resolve A records (IPv4)
-        try:
-            a_answers = await resolver.resolve(hostname, "A")
-            for rdata in a_answers:
+        # Resolve A (IPv4) and AAAA (IPv6) records concurrently, preserving A-before-AAAA order
+        a_res, aaaa_res = await asyncio.gather(
+            resolver.resolve(hostname, "A"),
+            resolver.resolve(hostname, "AAAA"),
+            return_exceptions=True,
+        )
+        if isinstance(a_res, BaseException):
+            errors.append(f"A record resolution failed: {a_res}")
+        else:
+            for rdata in a_res:
                 try:
                     resolved.append(ipaddress.IPv4Address(rdata.address))
                 except ValueError:
                     continue
-        except (
-            dns.resolver.NXDOMAIN,
-            dns.resolver.NoAnswer,
-            dns.resolver.NoNameservers,
-            dns.exception.Timeout,
-            Exception,
-        ) as exc:
-            errors.append(f"A record resolution failed: {exc}")
 
-        # Resolve AAAA records (IPv6)
-        try:
-            aaaa_answers = await resolver.resolve(hostname, "AAAA")
-            for rdata in aaaa_answers:
+        if isinstance(aaaa_res, BaseException):
+            errors.append(f"AAAA record resolution failed: {aaaa_res}")
+        else:
+            for rdata in aaaa_res:
                 try:
                     resolved.append(ipaddress.IPv6Address(rdata.address))
                 except ValueError:
                     continue
-        except (
-            dns.resolver.NXDOMAIN,
-            dns.resolver.NoAnswer,
-            dns.resolver.NoNameservers,
-            dns.exception.Timeout,
-            Exception,
-        ) as exc:
-            errors.append(f"AAAA record resolution failed: {exc}")
 
         # Fallback to asyncio socket.getaddrinfo if dnspython returned no records
         if not resolved:
@@ -522,13 +513,27 @@ class PinToIPTransport(httpx.AsyncBaseTransport):
         return httpx.Response(
             status_code=resp.status,
             headers=resp.headers,
-            stream=httpx.ByteStream(await resp.aread()),
+            stream=_HttpCoreAsyncStream(resp),
             extensions=resp.extensions,
             request=request,
         )
 
     async def aclose(self) -> None:
         await self._pool.aclose()
+
+
+class _HttpCoreAsyncStream(httpx.AsyncByteStream):
+    """Stream adapter yielding httpcore response chunks without full-body buffering."""
+
+    def __init__(self, resp: httpcore.Response) -> None:
+        self._resp = resp
+
+    async def __aiter__(self):
+        async for chunk in self._resp.aiter_raw():
+            yield chunk
+
+    async def aclose(self) -> None:
+        await self._resp.aclose()
 
 
 # ============================================================================

@@ -1,10 +1,16 @@
 from pathlib import Path
 
+import uuid
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.core.auth.context import UserContext
 from backend.core.dependencies.auth import get_optional_user
+from backend.core.dependencies.database import get_db
+from backend.core.dependencies.workspace import get_workspace_member_or_raise
+from backend.core.permissions.rbac import Role
 
 router = APIRouter(prefix="/storage", tags=["storage"])
 
@@ -17,7 +23,8 @@ ALLOWED_BUCKETS = frozenset({"avatars", "documents"})
 async def get_file(
     bucket: str,
     filename: str,
-    user: UserContext | None = Depends(get_optional_user)
+    user: UserContext | None = Depends(get_optional_user),
+    session: AsyncSession = Depends(get_db),
 ):
     """Serve files uploaded to local storage."""
 
@@ -29,10 +36,23 @@ async def get_file(
         if not user:
             raise HTTPException(status_code=401, detail="Authentication required for this bucket")
 
+        user_role_str = str(getattr(user, "role", "")).upper()
+        if user_role_str.startswith("ROLE."):
+            user_role_str = user_role_str.split(".", 1)[1]
+        if user_role_str in (Role.PLATFORM_SUPPORT.value, Role.PLATFORM_AUDITOR.value):
+            raise HTTPException(status_code=403, detail="Platform diagnostic roles are excluded from customer storage access")
+
         # Tenant isolation across all protected buckets
         parts = filename.replace("\\", "/").split("/")
         if not parts or parts[0] != user.tenant_id:
             raise HTTPException(status_code=403, detail="Cross-tenant access forbidden")
+
+        if user_role_str != Role.PLATFORM_ADMIN.value:
+            try:
+                ws_uuid = uuid.UUID(str(user.tenant_id))
+            except (ValueError, TypeError):
+                raise HTTPException(status_code=403, detail="Invalid workspace context")
+            await get_workspace_member_or_raise(ws_uuid, user, session)
 
     file_path = STORAGE_DIR / bucket / filename
 
@@ -52,7 +72,7 @@ async def get_file(
     except ValueError:
          raise HTTPException(status_code=403, detail="Forbidden")
 
-    if not file_path.exists() or not file_path.is_file():
+    if not resolved_file.exists() or not resolved_file.is_file():
         raise HTTPException(status_code=404, detail="File not found")
 
-    return FileResponse(file_path)
+    return FileResponse(resolved_file)

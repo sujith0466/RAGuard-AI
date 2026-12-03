@@ -14,7 +14,10 @@ class ChunkValidator:
     def validate_chunks(self, chunks: list[ChunkDTO]) -> list[ChunkDTO]:
         """Validate a list of candidate DTOs before persistence, raising ChunkValidationError (`CHK_001`) if quota is exceeded."""
         if not chunks:
-            return []
+            raise ChunkValidationError(
+                message="Chunking produced 0 chunks; document text is empty (`CHK_001`).",
+                detail={"chunk_count": 0},
+            )
 
         for idx, dto in enumerate(chunks):
             content_str = dto.content.strip()

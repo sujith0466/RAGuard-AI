@@ -97,15 +97,15 @@ class ProcessingJobService:
                 if not job or job.status not in {"PENDING", "QUEUED", "DLQ"}:
                     return None
 
-            job.status = "CLAIMED"
-            job.claimed_at = datetime.now(UTC)
-            job.claimed_by_worker = worker_id
-            await session.flush()
+                job.status = "CLAIMED"
+                job.claimed_at = datetime.now(UTC)
+                job.claimed_by_worker = worker_id
+                await session.flush()
 
-            await self.audit_repo.append(
-                job.id, "JOB_CLAIMED", worker_id, {"worker_id": worker_id}, session
-            )
-            return job
+                await self.audit_repo.append(
+                    job.id, "JOB_CLAIMED", worker_id, {"worker_id": worker_id}, session
+                )
+                return job
         except LockAcquisitionError:
             return None
 
@@ -263,14 +263,15 @@ class ProcessingJobService:
                 return 0
             lock_acquired = True
         except Exception as lock_err:
-            logger.warning("Redis lock acquisition failed for stale sweeper, continuing with cautious execution", error=str(lock_err))
+            logger.warning("Redis lock acquisition failed for stale sweeper; aborting sweep", error=str(lock_err))
+            return 0
 
         requeued_count = 0
         try:
-            # 2. Recover Stale CLAIMED/PROCESSING jobs where worker heartbeats died
+            # 2. Recover Stale CLAIMED/PROCESSING/active ingestion jobs where worker heartbeats died
             stale_claimed = await self.job_repo.get_stale_claimed_jobs(threshold_minutes, session)
             for job in stale_claimed:
-                job_lock = f"job_lock:{job.id}"
+                job_lock = f"lock:job_lock:{job.id}"
                 is_locked = await self.redis.exists(job_lock)
                 if not is_locked:
                     if job.retry_count >= job.max_retries:

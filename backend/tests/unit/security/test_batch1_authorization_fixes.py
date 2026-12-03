@@ -48,13 +48,30 @@ def test_sec08_evaluate_role_access_blocks_admin_owner_from_platform_routes():
 
 
 def test_sec01_vector_sync_rejects_cross_tenant_collection_override():
+    from backend.models.entities.workspace_member import MemberStatus, WorkspaceMember
+
     app = create_app()
     user = _make_user(Role.ADMIN)
+    mock_session = AsyncMock()
+    mock_result = MagicMock()
+    mock_result.scalar_one_or_none.return_value = uuid.uuid4()
+    mock_session.execute.return_value = mock_result
+
     app.dependency_overrides[get_current_user] = lambda: user
     app.dependency_overrides[get_optional_user] = lambda: user
-    app.dependency_overrides[get_db] = lambda: AsyncMock()
+    app.dependency_overrides[get_db] = lambda: mock_session
 
-    with patch("backend.core.middleware.admission_control.get_redis_client", return_value=_mock_admission_redis()):
+    active_admin = WorkspaceMember(
+        id=uuid.uuid4(),
+        workspace_id=uuid.UUID(user.tenant_id),
+        user_id=user.id,
+        role=Role.ADMIN.value,
+        status=MemberStatus.ACTIVE.value,
+        is_deleted=False,
+    )
+
+    with patch("backend.core.middleware.admission_control.get_redis_client", return_value=_mock_admission_redis()), \
+         patch("backend.core.dependencies.workspace.WorkspaceMemberRepository.get_membership", new_callable=AsyncMock, return_value=active_admin):
         client = TestClient(app)
         resp = client.post(
             f"/api/v1/vectors/sync/{uuid.uuid4()}",
@@ -168,14 +185,29 @@ def test_sec04_s3_webhook_fails_closed_when_unconfigured():
 
 
 def test_storage_bucket_allowlist_and_traversal_blocked():
+    from backend.models.entities.workspace_member import MemberStatus, WorkspaceMember
+
     app = create_app()
-    user_a = _make_user(Role.MEMBER, "tenant-a")
+    tenant_uuid = str(uuid.uuid4())
+    user_a = _make_user(Role.MEMBER, tenant_uuid)
     app.dependency_overrides[get_optional_user] = lambda: user_a
-    with patch("backend.core.middleware.admission_control.get_redis_client", return_value=_mock_admission_redis()):
+    app.dependency_overrides[get_db] = lambda: AsyncMock()
+
+    active_member = WorkspaceMember(
+        id=uuid.uuid4(),
+        workspace_id=uuid.UUID(tenant_uuid),
+        user_id=user_a.id,
+        role=Role.MEMBER.value,
+        status=MemberStatus.ACTIVE.value,
+        is_deleted=False,
+    )
+
+    with patch("backend.core.middleware.admission_control.get_redis_client", return_value=_mock_admission_redis()), \
+         patch("backend.core.dependencies.workspace.WorkspaceMemberRepository.get_membership", new_callable=AsyncMock, return_value=active_member):
         client = TestClient(app)
-        resp_trav = client.get("/api/v1/storage/%2e%2e/tenant-a/secret.txt")
-        resp_bad_bucket = client.get("/api/v1/storage/unknown_bucket/tenant-a/secret.txt")
-        resp_valid_bucket = client.get("/api/v1/storage/documents/tenant-a/missing.txt")
+        resp_trav = client.get(f"/api/v1/storage/%2e%2e/{tenant_uuid}/secret.txt")
+        resp_bad_bucket = client.get(f"/api/v1/storage/unknown_bucket/{tenant_uuid}/secret.txt")
+        resp_valid_bucket = client.get(f"/api/v1/storage/documents/{tenant_uuid}/missing.txt")
     app.dependency_overrides.clear()
     assert resp_trav.status_code == 403
     assert resp_bad_bucket.status_code == 403

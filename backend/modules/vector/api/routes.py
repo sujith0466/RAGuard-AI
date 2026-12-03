@@ -17,7 +17,10 @@ import structlog
 from backend.api.v1.schemas.common import ResponseMetadata, SuccessResponse
 from backend.core.dependencies.auth import UserContext, require_role
 from backend.core.dependencies.database import get_db
-from backend.core.dependencies.workspace import require_workspace_admin_or_owner
+from backend.core.dependencies.workspace import (
+    get_workspace_member_or_raise,
+    require_workspace_admin_or_owner,
+)
 from backend.core.permissions.rbac import Role
 from backend.modules.vector.api.dependencies import (
     get_vector_repository,
@@ -46,19 +49,35 @@ def _build_metadata(request: Request) -> ResponseMetadata:
     return ResponseMetadata(request_id=req_id)
 
 
+async def _authorize_vector_access(
+    tenant_id: str,
+    current_user: UserContext,
+    session: AsyncSession,
+    *,
+    admin_only: bool = False,
+) -> None:
+    """Verify active workspace membership (and admin/owner role if ``admin_only``) with fail-closed UUID validation."""
+    user_role = Role.from_str(current_user.role) if isinstance(current_user.role, str) else current_user.role
+    if user_role != Role.PLATFORM_ADMIN:
+        try:
+            ws_uuid = uuid.UUID(str(tenant_id))
+        except (ValueError, TypeError):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: Invalid workspace context for vector access.",
+            )
+        if admin_only:
+            await require_workspace_admin_or_owner(ws_uuid, current_user, session)
+        else:
+            await get_workspace_member_or_raise(ws_uuid, current_user, session)
+
+
 async def _authorize_vector_mutation(
     tenant_id: str,
     current_user: UserContext,
     session: AsyncSession,
 ) -> None:
-    user_role = Role.from_str(current_user.role) if isinstance(current_user.role, str) else current_user.role
-    if user_role != Role.PLATFORM_ADMIN:
-        try:
-            ws_uuid = uuid.UUID(str(tenant_id))
-        except ValueError:
-            ws_uuid = None
-        if ws_uuid is not None:
-            await require_workspace_admin_or_owner(ws_uuid, current_user, session)
+    await _authorize_vector_access(tenant_id, current_user, session, admin_only=True)
 
 
 @router.post(
@@ -148,9 +167,11 @@ async def get_document_sync_status(
     document_id: uuid.UUID,
     request: Request,
     tenant_id: str = Depends(resolve_tenant),
+    current_user: UserContext = Depends(require_role(Role.VIEWER)),
     session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[list[VectorIndexMetadataDTO]]:
     """Fetch `VectorIndexMetadata` tracking records for a document within the active tenant namespace."""
+    await _authorize_vector_access(tenant_id, current_user, session)
     stmt = select(VectorIndexMetadata).where(
         VectorIndexMetadata.tenant_id == tenant_id,
         VectorIndexMetadata.document_id == document_id,
@@ -171,9 +192,12 @@ async def get_document_sync_status(
 async def get_qdrant_health(
     request: Request,
     tenant_id: str = Depends(resolve_tenant),
+    current_user: UserContext = Depends(require_role(Role.VIEWER)),
     service: VectorStorageService = Depends(get_vector_service),
+    session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[QdrantClusterHealthDTO]:
     """Inspect Qdrant connection readiness and aggregate tenant collection storage metrics (`ADR-M3-001`)."""
+    await _authorize_vector_access(tenant_id, current_user, session)
     is_healthy = await service.provider.check_connection()
     summary = await service.get_tenant_summary(tenant_id)
 
@@ -206,9 +230,12 @@ async def get_qdrant_health(
 async def list_tenant_collections(
     request: Request,
     tenant_id: str = Depends(resolve_tenant),
+    current_user: UserContext = Depends(require_role(Role.VIEWER)),
     service: VectorStorageService = Depends(get_vector_service),
+    session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[list[CollectionDetailDTO]]:
     """List active collections containing points for the requesting tenant (`ADR-004`)."""
+    await _authorize_vector_access(tenant_id, current_user, session)
     summary = await service.get_tenant_summary(tenant_id)
     cols = [
         CollectionDetailDTO(

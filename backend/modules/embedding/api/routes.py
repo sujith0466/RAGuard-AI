@@ -11,7 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from backend.api.v1.schemas.common import ResponseMetadata, SuccessResponse
+from backend.core.auth.context import UserContext
+from backend.core.dependencies.auth import require_role
 from backend.core.dependencies.database import get_db
+from backend.core.dependencies.workspace import get_workspace_member_or_raise
+from backend.core.permissions.rbac import Role
 from backend.modules.embedding.api.dependencies import get_embedding_service, resolve_tenant
 from backend.modules.embedding.providers.factory import EmbeddingProviderFactory
 from backend.modules.embedding.schemas.embedding_dto import (
@@ -29,6 +33,17 @@ logger = structlog.get_logger(__name__)
 router = APIRouter(prefix="/embeddings", tags=["Embedding Pipeline"])
 
 
+async def _verify_emb_workspace(tenant_id: str, user: UserContext, session: AsyncSession) -> None:
+    role_val = Role.from_str(user.role) if isinstance(user.role, str) else user.role
+    if role_val == Role.PLATFORM_ADMIN:
+        return
+    try:
+        ws_uuid = uuid.UUID(str(tenant_id))
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid workspace context")
+    await get_workspace_member_or_raise(ws_uuid, user, session)
+
+
 def _build_metadata(request: Request) -> ResponseMetadata:
     req_id = getattr(request.state, "correlation_id", str(uuid.uuid4()))
     return ResponseMetadata(request_id=req_id)
@@ -44,9 +59,11 @@ async def create_embedding_job(
     request_dto: EmbeddingProcessRequestDTO,
     request: Request,
     tenant_id: str = Depends(resolve_tenant),
+    user: UserContext = Depends(require_role(Role.MEMBER)),
     service: EmbeddingService = Depends(get_embedding_service),
     session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[EmbeddingJobDTO]:
+    await _verify_emb_workspace(tenant_id, user, session)
     """Trigger vectorization of all unindexed chunks in a document version (`ADR-M2-003`)."""
     try:
         job = await service.initiate_embedding_job(
@@ -78,7 +95,7 @@ async def create_embedding_job(
         await session.rollback()
         logger.error("create_embedding_job_unexpected_error", error=str(exc))
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Internal error creating embedding job"
         )
 
 
@@ -91,8 +108,11 @@ async def get_embedding_job(
     job_id: uuid.UUID,
     request: Request,
     tenant_id: str = Depends(resolve_tenant),
+    user: UserContext = Depends(require_role(Role.VIEWER)),
     service: EmbeddingService = Depends(get_embedding_service),
+    session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[EmbeddingJobDTO]:
+    await _verify_emb_workspace(tenant_id, user, session)
     """Retrieve progress metrics (`processed / total` chunks) for a specific embedding job (`ADR-M2-001`)."""
     job = await service.get_job_status(job_id=job_id, tenant_id=tenant_id)
     if not job:
@@ -123,8 +143,11 @@ async def list_embedding_jobs(
     page: int = Query(default=1, ge=1, description="Page number (1-indexed)"),
     size: int = Query(default=20, ge=1, le=100, description="Page size"),
     tenant_id: str = Depends(resolve_tenant),
+    user: UserContext = Depends(require_role(Role.VIEWER)),
     service: EmbeddingService = Depends(get_embedding_service),
+    session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[PaginatedJobResponse]:
+    await _verify_emb_workspace(tenant_id, user, session)
     """Retrieve paginated embedding job history filtered by tenant namespace (`ADR-M2-001`)."""
     skip = (page - 1) * size
     jobs, total = await service.list_jobs(
@@ -152,8 +175,11 @@ async def list_embedding_jobs(
 async def get_embedding_metrics(
     request: Request,
     tenant_id: str = Depends(resolve_tenant),
+    user: UserContext = Depends(require_role(Role.VIEWER)),
     service: EmbeddingService = Depends(get_embedding_service),
+    session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[EmbeddingMetricsDTO]:
+    await _verify_emb_workspace(tenant_id, user, session)
     """Retrieve aggregate token budget usage, total vector inventory, and job distribution (`ADR-M2-001`)."""
     metrics = await service.get_tenant_metrics(tenant_id)
     return SuccessResponse(

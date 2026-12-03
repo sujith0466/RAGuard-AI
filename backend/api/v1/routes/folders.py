@@ -2,7 +2,8 @@
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.v1.schemas.folder import (
     DeletionQueuedResponse,
@@ -14,7 +15,11 @@ from backend.api.v1.schemas.folder import (
 )
 from backend.core.auth.context import UserContext
 from backend.core.dependencies.auth import get_current_user, require_role
-from backend.core.dependencies.database import get_folder_service
+from backend.core.dependencies.database import get_db, get_folder_service
+from backend.core.dependencies.workspace import (
+    require_workspace_admin_or_owner,
+    require_workspace_membership,
+)
 from backend.core.permissions.rbac import Role
 from backend.services.folder_service import (
     FolderConflictError,
@@ -27,11 +32,19 @@ from backend.services.folder_service import (
 router = APIRouter(prefix="/workspaces/{workspace_id}/folders", tags=["Folders"])
 
 
+async def _require_folder_admin(
+    workspace_id: uuid.UUID = Path(..., description="The ID of the workspace"),
+    current_user: UserContext = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+):
+    return await require_workspace_admin_or_owner(workspace_id, current_user, session)
+
+
 @router.post(
     "",
     response_model=FolderResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_role(Role.ADMIN, Role.MEMBER))]
+    dependencies=[Depends(require_role(Role.ADMIN, Role.MEMBER)), Depends(require_workspace_membership())]
 )
 async def create_folder(
     workspace_id: uuid.UUID,
@@ -59,7 +72,7 @@ async def create_folder(
 @router.patch(
     "/{folder_id}",
     response_model=FolderResponse,
-    dependencies=[Depends(require_role(Role.ADMIN, Role.MEMBER))]
+    dependencies=[Depends(require_role(Role.ADMIN, Role.MEMBER)), Depends(require_workspace_membership())]
 )
 async def rename_folder(
     workspace_id: uuid.UUID,
@@ -87,7 +100,7 @@ async def rename_folder(
 @router.delete(
     "/{folder_id}",
     response_model=DeletionQueuedResponse,
-    dependencies=[Depends(require_role(Role.ADMIN))]
+    dependencies=[Depends(require_role(Role.ADMIN)), Depends(_require_folder_admin)]
 )
 async def soft_delete_folder(
     workspace_id: uuid.UUID,
@@ -114,7 +127,7 @@ async def soft_delete_folder(
 @router.post(
     "/{folder_id}/restore",
     response_model=RestoreQueuedResponse,
-    dependencies=[Depends(require_role(Role.ADMIN))]
+    dependencies=[Depends(require_role(Role.ADMIN)), Depends(_require_folder_admin)]
 )
 async def restore_folder(
     workspace_id: uuid.UUID,
@@ -141,7 +154,7 @@ async def restore_folder(
 @router.get(
     "/{folder_id}/stats",
     response_model=FolderStatsResponse,
-    dependencies=[Depends(require_role(Role.ADMIN, Role.MEMBER))]
+    dependencies=[Depends(require_role(Role.ADMIN, Role.MEMBER)), Depends(require_workspace_membership())]
 )
 async def get_folder_stats(
     workspace_id: uuid.UUID,
@@ -171,7 +184,7 @@ from backend.api.v1.schemas.folder import (
     "/{folder_id}/move",
     response_model=FolderMoveResponse,
     status_code=status.HTTP_202_ACCEPTED,
-    dependencies=[Depends(require_role(Role.ADMIN, Role.MEMBER))]
+    dependencies=[Depends(require_role(Role.ADMIN, Role.MEMBER)), Depends(require_workspace_membership())]
 )
 async def move_folder(
     workspace_id: uuid.UUID,
@@ -203,7 +216,7 @@ async def move_folder(
 @router.delete(
     "/{folder_id}/hard-delete",
     status_code=status.HTTP_202_ACCEPTED,
-    dependencies=[Depends(require_role(Role.ADMIN))]
+    dependencies=[Depends(require_role(Role.ADMIN)), Depends(_require_folder_admin)]
 )
 async def early_hard_delete_folder(
     workspace_id: uuid.UUID,
@@ -230,7 +243,7 @@ async def early_hard_delete_folder(
 @router.get(
     "/{folder_id}/purge-status",
     response_model=FolderPurgeStatusResponse,
-    dependencies=[Depends(require_role(Role.ADMIN, Role.MEMBER))]
+    dependencies=[Depends(require_role(Role.ADMIN, Role.MEMBER)), Depends(require_workspace_membership())]
 )
 async def get_purge_status(
     workspace_id: uuid.UUID,

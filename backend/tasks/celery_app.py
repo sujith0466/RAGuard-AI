@@ -44,6 +44,8 @@ def create_celery_app() -> Celery:
             "backend.document.workers.watchdog_worker",
             "backend.tasks.join_code_notifications",
             "backend.tasks.ownership_transfers",
+            "backend.tasks.dns_verification",
+            "backend.tasks.idp_health",
         ],
     )
 
@@ -60,8 +62,8 @@ def create_celery_app() -> Celery:
         task_reject_on_worker_lost=True,
         # Result expiry: 24 hours
         result_expires=86_400,
-        # Rate limiting (global default — override per task)
-        task_default_rate_limit="100/m",
+        # Rate limiting (unset globally to avoid throttling internal pipeline stages)
+        task_default_rate_limit=None,
         task_default_queue="default",
         # Worker performance and limits (PERF-003)
         worker_prefetch_multiplier=1,

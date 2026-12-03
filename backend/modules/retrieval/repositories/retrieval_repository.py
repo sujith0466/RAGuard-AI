@@ -146,6 +146,40 @@ class RetrievalRepository(BaseRepository[RetrievalQueryLog]):
         valid_tuples = {(row[0], row[1], row[2]) for row in result.all()}
         return valid_tuples
 
+    async def get_active_tenant_embedding_spec(
+        self, tenant_id: str
+    ) -> tuple[str, str, int] | None:
+        """Return active (provider, model_name, dimension) for a tenant's latest embedded chunks."""
+        from backend.modules.embedding.models.chunk_embedding import ChunkEmbedding
+
+        stmt = (
+            select(
+                ChunkEmbedding.provider,
+                ChunkEmbedding.model_name,
+                ChunkEmbedding.dimension,
+            )
+            .where(
+                ChunkEmbedding.tenant_id == str(tenant_id),
+                ChunkEmbedding.is_deleted.is_(False),
+            )
+            .order_by(desc(ChunkEmbedding.created_at))
+            .limit(1)
+        )
+        try:
+            if self.session is not None:
+                res = await self.session.execute(stmt)
+            else:
+                from backend.database.engine import get_session_factory
+
+                async with get_session_factory()() as sess:
+                    res = await sess.execute(stmt)
+            row = res.first()
+            if row and row[0] and row[1] and isinstance(row[2], int):
+                return (str(row[0]), str(row[1]), int(row[2]))
+        except Exception:
+            return None
+        return None
+
     async def get_query_history(
         self, tenant_id: str, limit: int = 50, offset: int = 0
     ) -> Sequence[RetrievalQueryLog]:

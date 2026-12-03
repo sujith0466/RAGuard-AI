@@ -140,19 +140,93 @@ class DocumentReconciliationService:
         )
         docs = list((await session.execute(doc_stmt)).scalars().all())
         report.total_documents = len(docs)
+        if not docs:
+            return report
+
+        doc_ids = [d.id for d in docs]
+        latest_ver_ids = [d.latest_version_id for d in docs if d.latest_version_id is not None]
+
+        # Batch fetch latest versions with storage objects
+        ver_stmt = (
+            select(DocumentVersion)
+            .options(selectinload(DocumentVersion.storage_object))
+            .where(
+                DocumentVersion.document_id.in_(doc_ids),
+                DocumentVersion.is_deleted.is_(False),
+            )
+            .order_by(DocumentVersion.document_id, DocumentVersion.version_number.desc())
+        )
+        ver_map: dict[uuid.UUID, DocumentVersion] = {}
+        for v in (await session.execute(ver_stmt)).scalars().all():
+            if v.document_id not in ver_map:
+                ver_map[v.document_id] = v
+
+        # Batch fetch chunk counts (scoped to latest_version_id where available)
+        chunk_map: dict[uuid.UUID, int] = {}
+        if latest_ver_ids:
+            c_rows = (
+                await session.execute(
+                    select(DocumentChunk.document_id, func.count(DocumentChunk.id))
+                    .where(
+                        DocumentChunk.document_version_id.in_(latest_ver_ids),
+                        DocumentChunk.is_deleted.is_(False),
+                    )
+                    .group_by(DocumentChunk.document_id)
+                )
+            ).all()
+            chunk_map = {row[0]: int(row[1] or 0) for row in c_rows}
+
+        # Batch fetch embedding counts
+        emb_map: dict[uuid.UUID, int] = {}
+        if latest_ver_ids:
+            e_rows = (
+                await session.execute(
+                    select(DocumentChunk.document_id, func.count(ChunkEmbedding.id))
+                    .join(DocumentChunk, ChunkEmbedding.chunk_id == DocumentChunk.id)
+                    .where(
+                        DocumentChunk.document_version_id.in_(latest_ver_ids),
+                        ChunkEmbedding.is_deleted.is_(False),
+                    )
+                    .group_by(DocumentChunk.document_id)
+                )
+            ).all()
+            emb_map = {row[0]: int(row[1] or 0) for row in e_rows}
+
+        # Batch fetch actual Qdrant point sums (SUM(points_count), not COUNT(id))
+        vec_map: dict[uuid.UUID, int] = {}
+        if latest_ver_ids:
+            v_rows = (
+                await session.execute(
+                    select(
+                        VectorIndexMetadata.document_id,
+                        func.coalesce(func.sum(VectorIndexMetadata.points_count), 0),
+                    )
+                    .where(
+                        VectorIndexMetadata.document_version_id.in_(latest_ver_ids),
+                        VectorIndexMetadata.is_deleted.is_(False),
+                    )
+                    .group_by(VectorIndexMetadata.document_id)
+                )
+            ).all()
+            vec_map = {row[0]: int(row[1] or 0) for row in v_rows}
+
+        # Batch fetch latest ProcessingJobs
+        job_stmt = (
+            select(ProcessingJob)
+            .where(
+                ProcessingJob.document_id.in_(doc_ids),
+                ProcessingJob.is_deleted.is_(False),
+            )
+            .order_by(ProcessingJob.document_id, ProcessingJob.created_at.desc())
+        )
+        job_map: dict[uuid.UUID, ProcessingJob] = {}
+        for j in (await session.execute(job_stmt)).scalars().all():
+            if j.document_id not in job_map:
+                job_map[j.document_id] = j
 
         for doc in docs:
             doc_id = doc.id
-
-            # 2. Latest version & storage object
-            ver_stmt = (
-                select(DocumentVersion)
-                .options(selectinload(DocumentVersion.storage_object))
-                .where(DocumentVersion.document_id == doc_id, DocumentVersion.is_deleted.is_(False))
-                .order_by(DocumentVersion.version_number.desc())
-                .limit(1)
-            )
-            version = (await session.execute(ver_stmt)).scalar_one_or_none()
+            version = ver_map.get(doc_id)
 
             storage_valid = False
             storage_anomaly = None
@@ -164,36 +238,10 @@ class DocumentReconciliationService:
                 storage_valid = preflight.is_valid
                 storage_anomaly = preflight.anomaly_type
 
-            # 3. Chunks count
-            chunk_stmt = (
-                select(func.count(DocumentChunk.id))
-                .where(DocumentChunk.document_id == doc_id, DocumentChunk.is_deleted.is_(False))
-            )
-            chunk_count = (await session.execute(chunk_stmt)).scalar() or 0
-
-            # 4. Embeddings count
-            emb_stmt = (
-                select(func.count(ChunkEmbedding.id))
-                .join(DocumentChunk, ChunkEmbedding.chunk_id == DocumentChunk.id)
-                .where(DocumentChunk.document_id == doc_id, ChunkEmbedding.is_deleted.is_(False))
-            )
-            emb_count = (await session.execute(emb_stmt)).scalar() or 0
-
-            # 5. Vectors count
-            vec_stmt = (
-                select(func.count(VectorIndexMetadata.id))
-                .where(VectorIndexMetadata.document_id == doc_id, VectorIndexMetadata.is_deleted.is_(False))
-            )
-            vec_count = (await session.execute(vec_stmt)).scalar() or 0
-
-            # 6. Latest ProcessingJob
-            job_stmt = (
-                select(ProcessingJob)
-                .where(ProcessingJob.document_id == doc_id, ProcessingJob.is_deleted.is_(False))
-                .order_by(ProcessingJob.created_at.desc())
-                .limit(1)
-            )
-            job = (await session.execute(job_stmt)).scalar_one_or_none()
+            chunk_count = chunk_map.get(doc_id, 0)
+            emb_count = emb_map.get(doc_id, 0)
+            vec_count = vec_map.get(doc_id, 0)
+            job = job_map.get(doc_id)
             job_status = job.status if job else None
             dispatch_state = job.dispatch_state if job else None
 

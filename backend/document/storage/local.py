@@ -34,7 +34,7 @@ class LocalStorageProvider(StorageProvider):
         """Safely resolve object_key under root directory preventing path traversal."""
         clean_key = object_key.lstrip("/\\")
         full_path = (self.root / clean_key).resolve()
-        if not str(full_path).startswith(str(self.root)):
+        if not full_path.is_relative_to(self.root):
             raise DocumentDomainException(
                 code=DocumentErrorCode.STORE_001,
                 message="Security violation: Storage path traversal attempt outside volume root.",
@@ -143,7 +143,7 @@ class LocalStorageProvider(StorageProvider):
     async def delete_prefix(self, prefix: str) -> int:
         clean_prefix = prefix.lstrip("/\\")
         prefix_dir = (self.root / clean_prefix).resolve()
-        if not str(prefix_dir).startswith(str(self.root)) or not prefix_dir.exists():
+        if not prefix_dir.is_relative_to(self.root) or not prefix_dir.exists():
             return 0
 
         deleted_count = 0

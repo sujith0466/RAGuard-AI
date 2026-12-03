@@ -6,7 +6,7 @@ matching to satisfy exact term recall requirements.
 """
 
 from collections import Counter, OrderedDict
-from datetime import datetime
+from datetime import datetime, timezone
 import math
 import re
 from typing import TYPE_CHECKING, Any
@@ -257,30 +257,53 @@ class _TenantBM25Index:
             if not raw_created:
                 return False
             try:
-                created_dt = raw_created if isinstance(raw_created, datetime) else datetime.fromisoformat(str(raw_created).replace("Z", "+00:00"))
+                def _norm_utc(dt: datetime) -> datetime:
+                    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
+                created_dt = _norm_utc(
+                    raw_created if isinstance(raw_created, datetime) else datetime.fromisoformat(str(raw_created).replace("Z", "+00:00"))
+                )
                 start_dt = date_range.get("start")
                 end_dt = date_range.get("end")
                 if start_dt is not None:
-                    s_dt = start_dt if isinstance(start_dt, datetime) else datetime.fromisoformat(str(start_dt).replace("Z", "+00:00"))
+                    s_dt = _norm_utc(
+                        start_dt if isinstance(start_dt, datetime) else datetime.fromisoformat(str(start_dt).replace("Z", "+00:00"))
+                    )
                     if created_dt < s_dt:
                         return False
                 if end_dt is not None:
-                    e_dt = end_dt if isinstance(end_dt, datetime) else datetime.fromisoformat(str(end_dt).replace("Z", "+00:00"))
+                    e_dt = _norm_utc(
+                        end_dt if isinstance(end_dt, datetime) else datetime.fromisoformat(str(end_dt).replace("Z", "+00:00"))
+                    )
                     if created_dt > e_dt:
                         return False
             except Exception:
                 return False
 
+        from backend.modules.vector.services.vector_service import RESERVED_PAYLOAD_FIELDS
+
         metadata_eq = filters.get("metadata_eq")
         if isinstance(metadata_eq, dict):
             for k, v in metadata_eq.items():
-                if str(meta.get(k)) != str(v):
+                if str(k) in RESERVED_PAYLOAD_FIELDS:
+                    continue
+                if k not in meta:
+                    return False
+                actual = meta[k]
+                if isinstance(actual, bool) or isinstance(v, bool):
+                    if not (isinstance(actual, bool) and isinstance(v, bool) and actual == v):
+                        return False
+                elif actual != v:
                     return False
 
         metadata_contains = filters.get("metadata_contains")
         if isinstance(metadata_contains, dict):
             for k, v in metadata_contains.items():
-                if str(v).lower() not in str(meta.get(k, "")).lower():
+                if str(k) in RESERVED_PAYLOAD_FIELDS:
+                    continue
+                if k not in meta or meta[k] is None:
+                    return False
+                if str(v).lower() not in str(meta[k]).lower():
                     return False
 
         return True
@@ -404,9 +427,13 @@ class BM25SparseSearchProvider(BaseSparseSearchProvider):
             if isinstance(chunk_meta, dict):
                 extra_meta.update(chunk_meta)
             if doc_obj is not None:
+                from backend.modules.vector.services.vector_service import RESERVED_PAYLOAD_FIELDS
+
                 user_meta = getattr(doc_obj, "user_metadata", None)
                 if isinstance(user_meta, dict):
-                    extra_meta.update(user_meta)
+                    for uk, uv in user_meta.items():
+                        if str(uk) not in RESERVED_PAYLOAD_FIELDS:
+                            extra_meta[str(uk)] = uv
                 if getattr(doc_obj, "source_type", None):
                     raw_st = doc_obj.source_type
                     extra_meta["source_type"] = raw_st.value if hasattr(raw_st, "value") else str(raw_st)

@@ -158,6 +158,9 @@ class ChunkingService:
         await repo.delete_chunks_by_version(tenant_id, version_id)
 
         # 7. Instantiate ORM entities and perform cross-version deduplication
+        from backend.modules.generation.services.prompt_guard import PromptGuard
+
+        guard = getattr(self, "prompt_guard", None) or PromptGuard()
         chunk_entities: list[DocumentChunk] = []
 
         # DATA-004 Policy & Architecture Note:
@@ -209,8 +212,6 @@ class ChunkingService:
                 metadata["deduplicated"] = True
 
             # Ingestion-time security classification (GAP-SEC-04)
-            from backend.modules.generation.services.prompt_guard import PromptGuard
-            guard = getattr(self, "prompt_guard", None) or PromptGuard()
             has_suspicious_patterns = guard.scan_for_injection(dto.content)
             metadata["security"] = {
                 "classification": "suspicious" if has_suspicious_patterns else "clean",

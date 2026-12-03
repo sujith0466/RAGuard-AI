@@ -185,6 +185,9 @@ async def _do_process_job(task_instance: Any, job_id: str, session_factory: Any)
                             content_hash=content_hash,
                         )
                         doc.status = DocumentStatus.READY
+                        version.is_deleted = True
+                        if version.storage_object is not None:
+                            version.storage_object.is_deleted = True
                         job.status = "COMPLETED"
                         job.current_step = "completed"
                         job.completed_at = datetime.now(UTC)
@@ -557,19 +560,8 @@ async def _do_process_job(task_instance: Any, job_id: str, session_factory: Any)
             job_uuid = uuid.UUID(job_id)
             job = await job_repo.get_by_id(job_uuid, session)
             if job:
-                doc = await doc_repo.get_by_id(
-                    job.document_id, str(job.document_id), session
-                )
-                if not doc:
-                    v = (
-                        await doc_repo.get_version_by_id(job.version_id, session)
-                        if job.version_id
-                        else None
-                    )
-                    if v:
-                        doc = await doc_repo.get_by_id(
-                            job.document_id, actual_tenant_id, session
-                        )
+                from backend.document.models.document import Document as _DocModel
+                doc = await session.get(_DocModel, job.document_id)
 
                 if (
                     severity == ErrorSeverity.RECOVERABLE

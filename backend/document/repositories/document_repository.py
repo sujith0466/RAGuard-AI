@@ -192,6 +192,7 @@ class DocumentRepository:
             Document.tenant_id == tenant_id,
             Document.is_deleted.is_(False),
             Document.status == DocumentStatus.ARCHIVED.value,
+            or_(Document.folder_id.is_(None), Folder.is_deleted.is_(False)),
         )
         result = await session.execute(stmt)
         doc = result.scalar_one_or_none()
@@ -224,6 +225,9 @@ class DocumentRepository:
         self, document_id: uuid.UUID, version_id: uuid.UUID, session: AsyncSession
     ) -> None:
         """Set a single version as active and all others as inactive for a document."""
+        await session.execute(
+            select(Document.id).where(Document.id == document_id).with_for_update()
+        )
         # Deactivate all
         stmt_deactivate = update(DocumentVersion).where(
             DocumentVersion.document_id == document_id

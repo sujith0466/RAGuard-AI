@@ -13,8 +13,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from backend.api.v1.schemas.common import ResponseMetadata, SuccessResponse
-from backend.core.dependencies.auth import get_optional_user
+from backend.core.auth.context import UserContext
+from backend.core.dependencies.auth import require_role
 from backend.core.dependencies.database import get_db
+from backend.core.dependencies.workspace import get_workspace_member_or_raise, require_workspace_admin_or_owner
+from backend.core.permissions.rbac import Role
 from backend.document.repositories import DocumentRepository
 from backend.modules.chunking.schemas.chunk import (
     ChunkCreateRequest,
@@ -29,6 +32,22 @@ from backend.modules.chunking.workers.tasks import process_document_chunking_tas
 
 logger = structlog.get_logger(__name__)
 router = APIRouter(prefix="/chunks", tags=["Chunking Foundation"])
+
+
+async def _verify_workspace_access(
+    tenant_id: str, user: UserContext, session: AsyncSession, admin_only: bool = False
+) -> None:
+    role_val = Role.from_str(user.role) if isinstance(user.role, str) else user.role
+    if role_val == Role.PLATFORM_ADMIN:
+        return
+    try:
+        ws_uuid = uuid.UUID(str(tenant_id))
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid workspace context")
+    if admin_only:
+        await require_workspace_admin_or_owner(ws_uuid, user, session)
+    else:
+        await get_workspace_member_or_raise(ws_uuid, user, session)
 
 
 def _build_metadata(request: Request) -> ResponseMetadata:
@@ -75,11 +94,12 @@ async def get_chunk_metrics(
     document_id: uuid.UUID | None = Query(
         default=None, description="Optional document ID filter"
     ),
-    user: Any | None = Depends(get_optional_user),
+    user: UserContext = Depends(require_role(Role.VIEWER)),
     session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[ChunkMetricsDTO]:
     """Retrieve aggregate KPIs: total chunks, average character/token gauges, and strategy breakdown."""
     tenant_id = _resolve_tenant(user)
+    await _verify_workspace_access(tenant_id, user, session)
     service = ChunkingService()
     metrics = await service.get_metrics(
         tenant_id=tenant_id, session=session, document_id=document_id
@@ -103,29 +123,28 @@ async def process_document_chunking(
     version_id: uuid.UUID | None = Query(
         default=None, description="Optional specific version ID to chunk"
     ),
-    user: Any | None = Depends(get_optional_user),
+    user: UserContext = Depends(require_role(Role.MEMBER)),
     session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[dict[str, Any]]:
     """Trigger chunking for a document version using specified or MIME-resolved strategy without embedding (`M1`)."""
     tenant_id = _resolve_tenant(user)
+    await _verify_workspace_access(tenant_id, user, session)
     service = ChunkingService()
 
-    # Resolve version ID if not provided
-    target_version_id = version_id
+    # Always verify document ownership in tenant namespace
+    doc_repo = DocumentRepository()
+    doc = await doc_repo.get_by_id(document_id, tenant_id, session)
+    if not doc or doc.tenant_id != tenant_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document not found in tenant namespace.",
+        )
+    target_version_id = version_id or doc.latest_version_id
     if not target_version_id:
-        doc_repo = DocumentRepository()
-        doc = await doc_repo.get_by_id(document_id, tenant_id, session)
-        if not doc or doc.tenant_id != tenant_id:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Document not found in tenant namespace.",
-            )
-        if not doc.latest_version_id:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Document has no active versions.",
-            )
-        target_version_id = doc.latest_version_id
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Document has no active versions.",
+        )
 
     if async_mode:
         # Enqueue Celery background worker
@@ -187,11 +206,12 @@ async def list_document_chunks(
     strategy: str | None = Query(default=None, description="Filter by strategy used"),
     page: int = Query(default=1, ge=1, description="Page number (1-indexed)"),
     size: int = Query(default=50, ge=1, le=200, description="Page size"),
-    user: Any | None = Depends(get_optional_user),
+    user: UserContext = Depends(require_role(Role.VIEWER)),
     session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[ChunkListResponse]:
     """Retrieve paginated chunks with sequence order, character gauges, and doubly-linked pointer IDs (`prev`/`next`)."""
     tenant_id = _resolve_tenant(user)
+    await _verify_workspace_access(tenant_id, user, session)
     service = ChunkingService()
     try:
         chunk_list = await service.get_chunks_by_document(
@@ -216,11 +236,12 @@ async def list_document_chunks(
 async def get_chunk_detail(
     request: Request,
     chunk_id: uuid.UUID,
-    user: Any | None = Depends(get_optional_user),
+    user: UserContext = Depends(require_role(Role.VIEWER)),
     session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[ChunkDetailResponse]:
     """Fetch deep inspection view of a chunk including raw content, section breadcrumbs, and parent/child graph pointers."""
     tenant_id = _resolve_tenant(user)
+    await _verify_workspace_access(tenant_id, user, session)
     service = ChunkingService()
     try:
         detail = await service.get_chunk_by_id(
@@ -242,11 +263,12 @@ async def delete_document_chunks(
     version_id: uuid.UUID | None = Query(
         default=None, description="Optional version ID to delete specifically"
     ),
-    user: Any | None = Depends(get_optional_user),
+    user: UserContext = Depends(require_role(Role.ADMIN)),
     session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[dict[str, Any]]:
     """Delete chunks belonging to a document or specific version before re-chunking."""
     tenant_id = _resolve_tenant(user)
+    await _verify_workspace_access(tenant_id, user, session, admin_only=True)
     service = ChunkingService()
     deleted_count = await service.delete_chunks_by_document(
         tenant_id=tenant_id,

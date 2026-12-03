@@ -86,6 +86,12 @@ def restore_archived_document_vectors_job(self, document_id: str, version_id: st
                     doc.status = DocumentStatus.READY.value
                     await session.commit()
 
+                try:
+                    from backend.modules.retrieval.api.dependencies import get_sparse_index_manager
+                    await get_sparse_index_manager().invalidate_index(tenant_id)
+                except Exception as bm25_err:
+                    log.warning("Failed to invalidate BM25 after restore", error=str(bm25_err))
+
                 log.info("Finished restore vector sync job and transitioned document to READY", synced_count=synced_count)
                 return {"status": "success", "synced_ops": synced_count}
             except Exception as e:

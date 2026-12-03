@@ -101,7 +101,7 @@ def validate_extension_and_mime(
     clean_mime = declared_mime.split(";", maxsplit=1)[0].strip().lower()
     allowed_for_ext = EXTENSION_TO_MIMES.get(ext, ALLOWED_MIMES)
 
-    if clean_mime not in ALLOWED_MIMES and clean_mime not in allowed_for_ext:
+    if clean_mime not in allowed_for_ext:
         raise DocumentDomainException(
             code=DocumentErrorCode.VAL_003,
             message=f"Declared MIME type '{clean_mime}' is not allowed or does not match extension '{ext}'.",

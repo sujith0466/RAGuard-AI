@@ -37,10 +37,14 @@ def requeue_stale_jobs(self):
     import asyncio
 
     async def run():
-        async with _get_job_service() as (service, session):
-            count = await service.requeue_stale_jobs(threshold_minutes=5, session=session)
-            if count > 0:
-                await session.commit()
-                print(f"Requeued {count} stale jobs")
+        from backend.cache.client import disconnect_redis_pool
+        try:
+            async with _get_job_service() as (service, session):
+                count = await service.requeue_stale_jobs(threshold_minutes=5, session=session)
+                if count > 0:
+                    await session.commit()
+                    print(f"Requeued {count} stale jobs")
+        finally:
+            await disconnect_redis_pool()
 
     return asyncio.run(run())

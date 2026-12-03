@@ -132,15 +132,19 @@ async def _async_sync_vectors_task(
 
     async with session_factory() as session:
         lock_key = f"vector:sync:{document_version_id}"
-        async with acquire_lock(lock_key, timeout=300, acquire_timeout=5):
-            service = VectorStorageService(session=session)
-            upserted = await service.sync_document_vectors(
-                document_id=document_id,
-                document_version_id=document_version_id,
-                tenant_id=tenant_id,
-                collection_name=collection_name,
-            )
-            await session.commit()
+        try:
+            async with acquire_lock(lock_key, timeout=350, acquire_timeout=5):
+                service = VectorStorageService(session=session)
+                upserted = await service.sync_document_vectors(
+                    document_id=document_id,
+                    document_version_id=document_version_id,
+                    tenant_id=tenant_id,
+                    collection_name=collection_name,
+                )
+                await session.commit()
+        finally:
+            from backend.cache.client import disconnect_redis_pool
+            await disconnect_redis_pool()
 
         return {
             "tenant_id": tenant_id,

@@ -136,14 +136,23 @@ class DocumentService:
         )
         storage_obj = await self.storage_repo.create(storage_obj, session)
 
+        safe_rel_path = relative_path
+        if safe_rel_path is not None:
+            safe_rel_path = safe_rel_path.replace("\x00", "").strip()[:1024]
+            if ".." in safe_rel_path.replace("\\", "/").split("/"):
+                raise DocumentDomainException(
+                    code=DocumentErrorCode.VAL_004,
+                    message="Invalid relative_path: directory traversal is not permitted.",
+                )
+
         # 6. Persist Document aggregate root
         document = Document(
             id=document_id,
             tenant_id=tenant_id,
             owner_user_id=owner_user_id,
             filename=validation_result.sanitized_filename,
-            original_filename=validation_result.original_filename,
-            relative_path=relative_path,
+            original_filename=(validation_result.original_filename or validation_result.sanitized_filename)[:255],
+            relative_path=safe_rel_path,
             status=DocumentStatus.UPLOADED,
             word_count=0,
             page_count=0,
@@ -334,8 +343,8 @@ class DocumentService:
                 detail=ssrf_err.detail,
             ) from ssrf_err
 
-        # 3. Check for existing website Document within tenant namespace
-        existing_doc = await self.doc_repo.get_by_source_url(normalized_url, tenant_id, session)
+        # 3. Check for existing website Document within tenant namespace (locked FOR UPDATE)
+        existing_doc = await self.doc_repo.get_by_source_url_for_update(normalized_url, tenant_id, session)
         if existing_doc:
             active_statuses = {
                 DocumentStatus.PENDING.value,
@@ -360,6 +369,12 @@ class DocumentService:
             if existing_doc.status == DocumentStatus.READY.value:
                 v = await self.doc_repo.get_version_by_id(existing_doc.latest_version_id, session) if existing_doc.latest_version_id else None
                 return existing_doc, v or existing_doc.versions[0], None, True
+
+            if existing_doc.status == DocumentStatus.ARCHIVED.value:
+                raise DocumentDomainException(
+                    code=DocumentErrorCode.VAL_002,
+                    message="Website document is archived; restore it instead of re-ingesting.",
+                )
 
             # If FAILED, trigger re-processing on existing document
             job = ProcessingJob(
@@ -658,19 +673,7 @@ class DocumentService:
             )
         await session.flush()
 
-        # Delete physical artifacts from storage prefix (`documents/{tenant_id}/{document_id}`)
-        prefix = f"documents/{tenant_id}/{document_id}"
-        await self.storage.delete_prefix(prefix)
-
-        # Clean up vector points from Qdrant via VectorStorageService
-        from backend.modules.vector.services.vector_service import VectorStorageService
-
-        vector_service = VectorStorageService(session=session)
-        await vector_service.delete_document_points(
-            document_id=document_id, tenant_id=tenant_id
-        )
-
-        # Log deletion audit event
+        # Log deletion audit event and commit DB soft-delete BEFORE irreversible external purges
         payload = create_domain_event(
             event_type=EVENT_DOCUMENT_DELETED,
             tenant_id=tenant_id,
@@ -684,6 +687,27 @@ class DocumentService:
         )
         await self.event_repo.append_event(event_log, session)
         await session.commit()
+
+        # Delete physical artifacts from storage prefix (`documents/{tenant_id}/{document_id}`)
+        prefix = f"documents/{tenant_id}/{document_id}"
+        try:
+            await self.storage.delete_prefix(prefix)
+        except Exception as storage_err:
+            import structlog
+            structlog.get_logger(__name__).warning("Post-commit storage prefix cleanup failed", prefix=prefix, error=str(storage_err))
+
+        # Clean up vector points from Qdrant via VectorStorageService
+        try:
+            from backend.modules.vector.services.vector_service import VectorStorageService
+
+            vector_service = VectorStorageService(session=session)
+            await vector_service.delete_document_points(
+                document_id=document_id, tenant_id=tenant_id
+            )
+            await session.commit()
+        except Exception as vec_err:
+            import structlog
+            structlog.get_logger(__name__).warning("Post-commit Qdrant vector cleanup failed", document_id=str(document_id), error=str(vec_err))
 
         # Invalidate BM25 sparse index via domain event
         try:
@@ -920,8 +944,9 @@ class DocumentService:
             )
             version = await self.doc_repo.add_version(version, session)
 
-            doc.latest_version_id = version.id
-            doc.status = DocumentStatus.UPLOADED
+            if doc.status != DocumentStatus.READY.value and doc.status != DocumentStatus.READY:
+                doc.latest_version_id = version.id
+                doc.status = DocumentStatus.UPLOADED
             await session.flush()
 
             job = ProcessingJob(
@@ -1138,6 +1163,12 @@ class DocumentService:
             await JobDispatcher.dispatch_job(job, session=session, queue="ingestion", force=True)
             await session.commit()
 
+            try:
+                from backend.modules.retrieval.api.dependencies import get_sparse_index_manager
+                await get_sparse_index_manager().invalidate_index(tenant_id)
+            except Exception:
+                pass
+
             return doc, job
 
     async def reingest_document(
@@ -1242,6 +1273,12 @@ class DocumentService:
             from backend.document.services.job_dispatcher import JobDispatcher
             await JobDispatcher.dispatch_job(job, session=session, queue="ingestion", force=True)
             await session.commit()
+
+            try:
+                from backend.modules.retrieval.api.dependencies import get_sparse_index_manager
+                await get_sparse_index_manager().invalidate_index(tenant_id)
+            except Exception:
+                pass
 
             return doc, job
 

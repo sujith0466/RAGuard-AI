@@ -7,7 +7,7 @@ and point counts for document version embeddings inside self-hosted Qdrant colle
 from typing import Any
 import uuid
 
-from sqlalchemy import ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -19,11 +19,13 @@ class VectorIndexMetadata(BaseModel):
 
     __tablename__ = "vector_index_metadata"
     __table_args__ = (
-        UniqueConstraint(
+        Index(
+            "uq_vector_index_tenant_ver_col",
             "tenant_id",
             "document_version_id",
             "collection_name",
-            name="uq_vector_index_tenant_ver_col",
+            unique=True,
+            postgresql_where=text("is_deleted = false"),
         ),
         Index("ix_vector_metadata_tenant_status_idx", "tenant_id", "status"),
         Index("ix_vector_metadata_doc_ver_idx", "document_id", "document_version_id"),

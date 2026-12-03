@@ -75,9 +75,12 @@ class PDFExtractor(BaseExtractor):
 
             full_parts: list[str] = []
             page_spans: list[dict[str, int]] = []
+            low_text_pages = 0
             cursor = 0
             for idx, page_txt in enumerate(extracted_pages, start=1):
                 cleaned_page = page_txt.strip()
+                if len(cleaned_page.split()) < 10:
+                    low_text_pages += 1
                 if cleaned_page:
                     if full_parts:
                         cursor += 2  # "\n\n" separator
@@ -92,7 +95,7 @@ class PDFExtractor(BaseExtractor):
             words = full_text.split()
             word_count = len(words)
 
-            needs_ocr = word_count < MIN_WORD_THRESHOLD
+            needs_ocr = word_count < MIN_WORD_THRESHOLD or (page_count > 1 and low_text_pages > page_count // 2)
             if needs_ocr and word_count == 0:
                 # Note: We do not fail fatally; we flag needs_ocr for OCR fallback
                 metadata["scanned_pdf_detected"] = True

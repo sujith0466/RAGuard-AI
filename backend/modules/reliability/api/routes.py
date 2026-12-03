@@ -13,7 +13,10 @@ import structlog
 
 from backend.core.dependencies.auth import UserContext, require_role
 from backend.core.dependencies.database import get_db
-from backend.core.dependencies.workspace import require_workspace_admin_or_owner
+from backend.core.dependencies.workspace import (
+    get_workspace_member_or_raise,
+    require_workspace_admin_or_owner,
+)
 from backend.core.permissions.rbac import Role
 
 from backend.modules.reliability.api.dependencies import (
@@ -36,6 +39,29 @@ logger = structlog.get_logger(__name__)
 router = APIRouter(prefix="/reliability", tags=["Retrieval Reliability"])
 
 
+async def _authorize_reliability_access(
+    tenant_id: str,
+    current_user: UserContext,
+    db: AsyncSession,
+    *,
+    admin_only: bool = False,
+) -> None:
+    """Verify active workspace membership (and admin/owner role if ``admin_only``) with fail-closed UUID validation."""
+    user_role = Role.from_str(current_user.role) if isinstance(current_user.role, str) else current_user.role
+    if user_role != Role.PLATFORM_ADMIN:
+        try:
+            ws_uuid = UUID(str(tenant_id))
+        except (ValueError, TypeError):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: Invalid workspace context.",
+            )
+        if admin_only:
+            await require_workspace_admin_or_owner(ws_uuid, current_user, db)
+        else:
+            await get_workspace_member_or_raise(ws_uuid, current_user, db)
+
+
 @router.post(
     "/search",
     response_model=ReliableRetrievalResultDTO,
@@ -45,9 +71,12 @@ router = APIRouter(prefix="/reliability", tags=["Retrieval Reliability"])
 async def execute_reliable_search_endpoint(
     options: SearchOptionsDTO,
     tenant_id: str = Depends(resolve_tenant),
+    current_user: UserContext = Depends(require_role(Role.VIEWER)),
     gateway: ReliabilityGateway = Depends(get_reliability_gateway),
+    db: AsyncSession = Depends(get_db),
 ) -> ReliableRetrievalResultDTO:
     """Execute hybrid search protected against timeouts and target failures."""
+    await _authorize_reliability_access(tenant_id, current_user, db)
     if not options.query or not options.query.strip():
         raise InvalidQueryError("Search query must not be empty (`RET_001`).")
 
@@ -74,13 +103,7 @@ async def _authorize_circuit_breaker_access(
             )
         return
 
-    if user_role != Role.PLATFORM_ADMIN:
-        try:
-            ws_uuid = UUID(str(tenant_id))
-        except ValueError:
-            ws_uuid = None
-        if ws_uuid is not None:
-            await require_workspace_admin_or_owner(ws_uuid, current_user, db)
+    await _authorize_reliability_access(tenant_id, current_user, db, admin_only=True)
 
 
 @router.get(
@@ -129,7 +152,10 @@ async def force_reset_circuit_breaker_endpoint(
 )
 async def get_sla_summary_endpoint(
     tenant_id: str = Depends(resolve_tenant),
+    current_user: UserContext = Depends(require_role(Role.VIEWER)),
     repository: ReliabilityRepository = Depends(get_reliability_repository),
+    db: AsyncSession = Depends(get_db),
 ) -> SLASummaryDTO:
     """Retrieve aggregate SLA metrics across recent tenant search queries."""
+    await _authorize_reliability_access(tenant_id, current_user, db)
     return await repository.get_tenant_sla_summary(tenant_id)

@@ -64,12 +64,20 @@ class VectorMetadataRepository(BaseRepository[VectorIndexMetadata]):
             else uuid.UUID(str(document_version_id))
         )
 
-        existing = await self.get_by_version_and_collection(
-            tenant_id=tenant_id,
-            document_version_id=ver_uuid,
-            collection_name=collection_name,
+        stmt_any = select(VectorIndexMetadata).where(
+            VectorIndexMetadata.tenant_id == tenant_id,
+            VectorIndexMetadata.document_version_id == ver_uuid,
+            VectorIndexMetadata.collection_name == collection_name,
         )
+        res_any = await self.session.execute(stmt_any)
+        existing = res_any.scalar_one_or_none()
         if existing is not None:
+            if existing.is_deleted:
+                existing.is_deleted = False
+                existing.status = "PENDING"
+                existing.points_count = 0
+                existing.error_message = None
+                await self.session.flush()
             return existing
 
         logger.debug(

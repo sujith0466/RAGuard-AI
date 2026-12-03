@@ -63,6 +63,9 @@ class DocumentChunk(BaseModel):
     is_embedded: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     # ORM relationships
+    document: Mapped["Document"] = relationship(
+        "Document", foreign_keys=[document_id]
+    )
     parent_chunk: Mapped["DocumentChunk | None"] = relationship(
         "DocumentChunk", remote_side="DocumentChunk.id", foreign_keys=[parent_chunk_id]
     )

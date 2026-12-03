@@ -73,6 +73,42 @@ def _resolve_tenant_and_owner(
     return str(tenant_id), getattr(user, "id", None)
 
 
+async def _require_doc_membership(
+    tenant_id: str,
+    user: UserContext,
+    session: AsyncSession,
+    *,
+    admin_only: bool = False,
+) -> None:
+    """Verify active workspace membership (and admin/owner role if ``admin_only``) with fail-closed UUID validation."""
+    user_role = Role.from_str(user.role) if isinstance(user.role, str) else user.role
+    if user_role == Role.PLATFORM_ADMIN:
+        return
+    try:
+        ws_uuid = uuid.UUID(str(tenant_id))
+    except (ValueError, TypeError):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Invalid workspace context.",
+        )
+    from backend.core.dependencies.workspace import (
+        get_workspace_member_or_raise,
+        require_workspace_admin_or_owner,
+    )
+    if admin_only:
+        await require_workspace_admin_or_owner(ws_uuid, user, session)
+    else:
+        await get_workspace_member_or_raise(ws_uuid, user, session)
+
+
+async def _require_doc_admin_membership(
+    tenant_id: str,
+    user: UserContext,
+    session: AsyncSession,
+) -> None:
+    await _require_doc_membership(tenant_id, user, session, admin_only=True)
+
+
 @router.post(
     "/upload",
     response_model=SuccessResponse[UploadResponse],
@@ -90,6 +126,7 @@ async def upload_document(
 ) -> SuccessResponse[UploadResponse]:
     """Handle synchronous upload screening, storage persistence, and Celery job dispatch."""
     tenant_id, owner_id = _resolve_tenant_and_owner(user)
+    await _require_doc_membership(tenant_id, user, session)
 
     ws_uuid = None
     try:
@@ -158,9 +195,11 @@ async def ingest_url(
     payload: UrlIngestRequest,
     user: UserContext = Depends(require_role(Role.MEMBER)),
     session: AsyncSession = Depends(get_db),
+    _rate_limit: None = Depends(RateLimit("document_url_ingest", limit=20, window=60, domain="documents", key_type="composite", degradation_policy="fail_closed")),
 ) -> SuccessResponse[UrlIngestResponse]:
     """Screen website URL, validate against SSRF boundaries, persist Document aggregate, and enqueue processing."""
     tenant_id, owner_id = _resolve_tenant_and_owner(user)
+    await _require_doc_membership(tenant_id, user, session)
 
     ws_uuid = None
     try:
@@ -223,9 +262,11 @@ async def refresh_website_document(
     document_id: uuid.UUID,
     user: UserContext = Depends(require_role(Role.MEMBER)),
     session: AsyncSession = Depends(get_db),
+    _rate_limit: None = Depends(RateLimit("document_url_refresh", limit=20, window=60, domain="documents", key_type="composite", degradation_policy="fail_closed")),
 ) -> SuccessResponse[UrlRefreshResponse]:
     """Trigger background refresh with version staging."""
     tenant_id, owner_id = _resolve_tenant_and_owner(user)
+    await _require_doc_membership(tenant_id, user, session)
 
     service = DocumentService()
     doc, staged_version, job = await service.refresh_url(
@@ -262,6 +303,7 @@ async def get_document_status(
 ) -> SuccessResponse[ProcessingStatusResponse]:
     """Retrieve processing status for a specific document."""
     tenant_id, _ = _resolve_tenant_and_owner(user)
+    await _require_doc_membership(tenant_id, user, session)
     service = DocumentService()
 
     status_resp = await service.get_status(document_id, tenant_id, session)
@@ -291,6 +333,7 @@ async def get_document_detail(
 ) -> SuccessResponse[DocumentDetailResponse]:
     """Retrieve detailed document metadata and manifest."""
     tenant_id, _ = _resolve_tenant_and_owner(user)
+    await _require_doc_membership(tenant_id, user, session)
     service = DocumentService()
 
     detail_resp = await service.get_document_detail(document_id, tenant_id, session)
@@ -326,6 +369,7 @@ async def download_original_document(
 ) -> StreamingResponse:
     """Download original document file stream."""
     tenant_id, _ = _resolve_tenant_and_owner(user)
+    await _require_doc_membership(tenant_id, user, session)
     service = DocumentService()
 
     try:
@@ -363,6 +407,7 @@ async def download_extracted_text(
 ) -> StreamingResponse:
     """Download extracted text artifact stream."""
     tenant_id, _ = _resolve_tenant_and_owner(user)
+    await _require_doc_membership(tenant_id, user, session)
     service = DocumentService()
 
     try:
@@ -413,6 +458,7 @@ async def list_documents(
 ) -> SuccessResponse[DocumentListResponse]:
     """List documents with pagination, search, and sorting."""
     tenant_id, _ = _resolve_tenant_and_owner(user)
+    await _require_doc_membership(tenant_id, user, session)
     service = DocumentService()
 
     list_resp = await service.list_documents(
@@ -448,15 +494,7 @@ async def delete_document(
     """Delete document entity, clean up physical files, and remove vectors."""
     tenant_id, _ = _resolve_tenant_and_owner(user)
 
-    ws_uuid = None
-    try:
-        ws_uuid = uuid.UUID(tenant_id)
-    except (ValueError, TypeError):
-        pass
-
-    if ws_uuid:
-        from backend.core.dependencies.workspace import require_workspace_admin_or_owner
-        await require_workspace_admin_or_owner(ws_uuid, user, session)
+    await _require_doc_admin_membership(tenant_id, user, session)
 
     service = DocumentService()
 
@@ -488,6 +526,7 @@ async def archive_document(
 ) -> SuccessResponse[dict[str, Any]]:
     """Archive a document."""
     tenant_id, owner_id = _resolve_tenant_and_owner(user)
+    await _require_doc_admin_membership(tenant_id, user, session)
     service = DocumentService()
 
     try:
@@ -519,6 +558,7 @@ async def restore_document(
 ) -> SuccessResponse[dict[str, Any]]:
     """Restore a document."""
     tenant_id, _ = _resolve_tenant_and_owner(user)
+    await _require_doc_admin_membership(tenant_id, user, session)
     service = DocumentService()
 
     try:
@@ -551,6 +591,7 @@ async def retry_document(
 ) -> SuccessResponse[dict[str, Any]]:
     """Retry failed document ingestion."""
     tenant_id, _ = _resolve_tenant_and_owner(user)
+    await _require_doc_membership(tenant_id, user, session)
     service = DocumentService()
 
     try:
@@ -588,6 +629,7 @@ async def reingest_document(
 ) -> SuccessResponse[dict[str, Any]]:
     """Re-ingest an existing document."""
     tenant_id, _ = _resolve_tenant_and_owner(user)
+    await _require_doc_membership(tenant_id, user, session)
     service = DocumentService()
 
     try:
@@ -628,6 +670,7 @@ async def upload_document_version(
 ) -> SuccessResponse[UploadResponse]:
     """Upload a new version of a document."""
     tenant_id, owner_id = _resolve_tenant_and_owner(user)
+    await _require_doc_membership(tenant_id, user, session)
     service = DocumentService()
 
     try:
@@ -680,6 +723,7 @@ async def rollback_document_version(
 ) -> SuccessResponse[UploadResponse]:
     """Rollback to a previous version."""
     tenant_id, _ = _resolve_tenant_and_owner(user)
+    await _require_doc_admin_membership(tenant_id, user, session)
     service = DocumentService()
 
     try:
@@ -725,12 +769,14 @@ async def update_document_metadata(
 ) -> SuccessResponse[dict]:
     """Overwrite all user_metadata keys for a document."""
     tenant_id, _ = _resolve_tenant_and_owner(user)
+    await _require_doc_membership(tenant_id, user, session)
 
     from backend.document.services.metadata_service import MetadataService
     from backend.document.workers.metadata_sync import sync_document_metadata_to_vectors_job
 
     service = MetadataService(session)
     updated_meta = await service.update_metadata(document_id, tenant_id, payload.metadata)
+    await session.commit()
 
     sync_document_metadata_to_vectors_job.apply_async(
         kwargs={"document_id": str(document_id), "tenant_id": tenant_id}
@@ -753,12 +799,14 @@ async def patch_document_metadata(
 ) -> SuccessResponse[dict]:
     """Merge new keys into the document's user_metadata."""
     tenant_id, _ = _resolve_tenant_and_owner(user)
+    await _require_doc_membership(tenant_id, user, session)
 
     from backend.document.services.metadata_service import MetadataService
     from backend.document.workers.metadata_sync import sync_document_metadata_to_vectors_job
 
     service = MetadataService(session)
     updated_meta = await service.patch_metadata(document_id, tenant_id, payload.metadata)
+    await session.commit()
 
     sync_document_metadata_to_vectors_job.apply_async(
         kwargs={"document_id": str(document_id), "tenant_id": tenant_id}
@@ -781,22 +829,14 @@ async def remove_document_metadata_key(
 ) -> SuccessResponse[dict]:
     """Remove a specific key from the document's user_metadata."""
     tenant_id, _ = _resolve_tenant_and_owner(user)
-
-    ws_uuid = None
-    try:
-        ws_uuid = uuid.UUID(tenant_id)
-    except (ValueError, TypeError):
-        pass
-
-    if ws_uuid:
-        from backend.core.dependencies.workspace import get_workspace_member_or_raise
-        await get_workspace_member_or_raise(ws_uuid, user, session)
+    await _require_doc_membership(tenant_id, user, session)
 
     from backend.document.services.metadata_service import MetadataService
     from backend.document.workers.metadata_sync import sync_document_metadata_to_vectors_job
 
     service = MetadataService(session)
     updated_meta = await service.remove_metadata_key(document_id, tenant_id, key)
+    await session.commit()
 
     sync_document_metadata_to_vectors_job.apply_async(
         kwargs={"document_id": str(document_id), "tenant_id": tenant_id}

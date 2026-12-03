@@ -64,50 +64,15 @@ class EmbeddingManager:
         from backend.core.config import get_settings
         from backend.modules.embedding.schemas.errors import EmbeddingDomainException
 
+        # Only retry the exact same provider/model to prevent latent-space mixing across models.
         providers_to_try = [self.provider]
-
-        # Build fallback chain
-        settings = get_settings()
-        fallback_names = ["openai", "cohere", "local"]
-        current_name = getattr(self.provider, "provider_name", type(self.provider).__name__.lower().replace("embeddingprovider", ""))
-
-        for name in fallback_names:
-            if name != current_name:
-                try:
-                    if name == "openai":
-                        model = settings.embeddings.openai_model
-                        api_key = settings.embeddings.openai_api_key
-                    elif name == "cohere":
-                        model = settings.embeddings.cohere_model
-                        api_key = settings.embeddings.cohere_api_key
-                    else:
-                        model = settings.embeddings.local_model
-                        api_key = None
-
-                    if name != "local" and not api_key:
-                        continue # Skip fallback if no API key
-
-                    fallback_prov = EmbeddingProviderFactory.get_provider(
-                        provider_name=name, model_name=model, api_key=api_key
-                    )
-                    if fallback_prov.dimension != self.provider.dimension:
-                        logger.debug(
-                            "Skipping incompatible fallback embedding provider",
-                            primary_dim=self.provider.dimension,
-                            fallback_provider=name,
-                            fallback_dim=fallback_prov.dimension,
-                        )
-                        continue
-                    providers_to_try.append(fallback_prov)
-                except Exception:
-                    pass
 
         last_error = None
         for prov in providers_to_try:
             try:
                 all_vectors: list[list[float]] = []
                 total_tokens = 0
-                meta_merged: dict[str, Any] = {"sub_batches": [], "fallback_provider": prov.provider_name if hasattr(prov, "provider_name") else type(prov).__name__}
+                meta_merged: dict[str, Any] = {"sub_batches": [], "fallback_provider": None}
 
                 for i in range(0, len(texts), batch_size):
                     sub_batch = texts[i : i + batch_size]
@@ -138,7 +103,17 @@ class EmbeddingManager:
         """Validate whether the provider and model support the requested chunk dimensions and counts."""
         if chunk_count <= 0:
             return False
-        # Verify dimension is positive and model name is non-empty
         if self.dimension <= 0 or not self.model_name:
+            return False
+        max_seq = 256 if "minilm" in self.model_name.lower() else 512
+        if getattr(self.provider, "provider_name", "") == "openai":
+            max_seq = 8191
+        if max_tokens_per_chunk > max_seq:
+            logger.warning(
+                "Chunk token count exceeds embedding model max_seq_length",
+                model_name=self.model_name,
+                max_tokens_per_chunk=max_tokens_per_chunk,
+                max_seq=max_seq,
+            )
             return False
         return True

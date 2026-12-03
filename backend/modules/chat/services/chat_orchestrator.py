@@ -458,11 +458,17 @@ class ChatOrchestrator:
                     DocumentStatus.VECTOR_SYNC
                 ]
 
+                from backend.models.entities.folder import Folder
                 ready_result = await session.execute(
-                    select(Document).where(
+                    select(Document)
+                    .outerjoin(Folder, Document.folder_id == Folder.id)
+                    .where(
                         Document.tenant_id == tenant_id,
-                        Document.status == DocumentStatus.READY
-                    ).limit(1)
+                        Document.status == DocumentStatus.READY,
+                        Document.is_deleted.is_(False),
+                        Document.folder_id.is_(None) | Folder.is_deleted.is_(False),
+                    )
+                    .limit(1)
                 )
                 if inspect.isawaitable(ready_result):
                     ready_result = await ready_result
@@ -474,10 +480,15 @@ class ChatOrchestrator:
                 has_processing_doc = False
                 if not has_ready_doc:
                     proc_result = await session.execute(
-                        select(Document).where(
+                        select(Document)
+                        .outerjoin(Folder, Document.folder_id == Folder.id)
+                        .where(
                             Document.tenant_id == tenant_id,
-                            Document.status.in_(processing_statuses)
-                        ).limit(1)
+                            Document.is_deleted.is_(False),
+                            Document.status.in_(processing_statuses),
+                            (Document.folder_id.is_(None)) | (Folder.is_deleted.is_(False)),
+                        )
+                        .limit(1)
                     )
                     if inspect.isawaitable(proc_result):
                         proc_result = await proc_result

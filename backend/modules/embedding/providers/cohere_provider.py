@@ -45,6 +45,10 @@ class CohereEmbeddingProvider(BaseEmbeddingProvider):
         self._http_client = http_client
 
     @property
+    def provider_name(self) -> str:
+        return "cohere"
+
+    @property
     def dimension(self) -> int:
         return COHERE_MODEL_DIMENSIONS.get(self._model, 1024)
 

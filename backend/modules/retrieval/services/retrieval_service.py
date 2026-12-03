@@ -75,10 +75,39 @@ class RetrievalOrchestrator:
     ) -> tuple[list[CandidatePointDTO], float]:
         start_time = time.perf_counter()
         try:
-            if hasattr(self.embedding_provider, "embed_query"):
-                query_vector = await self.embedding_provider.embed_query(query)
-            elif hasattr(self.embedding_provider, "vectorize_batch"):
-                batch_res = await self.embedding_provider.vectorize_batch([query])
+            active_embedder = self.embedding_provider
+            if self.repository is not None and hasattr(self.repository, "get_active_tenant_embedding_spec"):
+                try:
+                    spec = await self.repository.get_active_tenant_embedding_spec(tenant_id)
+                    if isinstance(spec, tuple) and len(spec) == 3:
+                        spec_prov, spec_model, spec_dim = spec
+                        cur_prov = getattr(active_embedder, "provider_name", None)
+                        cur_model = getattr(active_embedder, "model_name", None)
+                        cur_dim = getattr(active_embedder, "dimension", None)
+                        if (spec_prov, spec_model) != (cur_prov, cur_model) or (
+                            isinstance(cur_dim, int) and cur_dim != spec_dim
+                        ):
+                            from backend.core.config import get_settings
+                            from backend.modules.embedding.providers.factory import EmbeddingProviderFactory
+
+                            emb_cfg = get_settings().embeddings
+                            api_key = (
+                                emb_cfg.openai_api_key
+                                if spec_prov == "openai"
+                                else (emb_cfg.cohere_api_key if spec_prov == "cohere" else None)
+                            )
+                            active_embedder = EmbeddingProviderFactory.get_provider(
+                                provider_name=spec_prov,
+                                model_name=spec_model,
+                                api_key=api_key,
+                            )
+                except Exception:
+                    active_embedder = self.embedding_provider
+
+            if hasattr(active_embedder, "embed_query"):
+                query_vector = await active_embedder.embed_query(query)
+            elif hasattr(active_embedder, "vectorize_batch"):
+                batch_res = await active_embedder.vectorize_batch([query])
                 query_vector = batch_res.embeddings[0]
             else:
                 raise ValueError(
@@ -196,7 +225,7 @@ class RetrievalOrchestrator:
             if "document_ids" in raw_filters and raw_filters["document_ids"] is not None:
                 raw_doc_ids = {UUID(str(d)) for d in raw_filters["document_ids"]}
             for key in ("source_types", "date_range", "metadata_eq", "metadata_contains"):
-                if raw_filters.get(key):
+                if raw_filters.get(key) is not None:
                     sparse_filters[key] = raw_filters[key]
 
         search_kwargs: dict[str, Any] = {
@@ -510,18 +539,18 @@ class RetrievalOrchestrator:
                 await asyncio.gather(dense_task, sparse_task)
             )
 
-            # Stage 2: RRF Rank Fusion & Near-Duplicate Deduplication (`FusionEngine`)
+            # Stage 2: RRF Rank Fusion, Fail-Closed Validation, & Near-Duplicate Deduplication (`FusionEngine`)
             rrf_start = time.perf_counter()
             merged = FusionEngine.execute_rrf_fusion(
                 dense_candidates, sparse_candidates, rrf_k=options.rrf_k
             )
+
+            # Stage 2.5: Authoritative candidate validation against PostgreSQL state (`RET-002`) before dedup
+            merged, _, _ = await self._validate_candidates_fail_closed(merged, tenant_id)
             deduped = FusionEngine.deduplicate_candidates(
                 merged, similarity_threshold=options.dedup_similarity_threshold
             )
             rrf_ms = (time.perf_counter() - rrf_start) * 1000.0
-
-            # Stage 2.5: Authoritative candidate validation against PostgreSQL state (`RET-002`)
-            deduped, _, _ = await self._validate_candidates_fail_closed(deduped, tenant_id)
 
             # Stage 3: Cross-Encoder Reranking (`bounded by rerank_candidate_cap <= 30 per ADR-M4-002`)
             rerank_start = time.perf_counter()
@@ -566,6 +595,8 @@ class RetrievalOrchestrator:
                 dense_candidates_count=len(dense_candidates),
                 sparse_candidates_count=len(sparse_candidates),
                 unique_candidates_merged=len(deduped),
+                dedup_removed_count=max(0, len(merged) - len(deduped)),
+                filter_applied=bool(active_filters),
                 final_evidence=final_evidence,
                 stage_latencies=stage_latencies,
             )
@@ -615,20 +646,19 @@ class RetrievalOrchestrator:
         merged = FusionEngine.execute_rrf_fusion(
             dense_candidates, sparse_candidates, rrf_k=options.rrf_k
         )
-        deduped = FusionEngine.deduplicate_candidates(
-            merged, similarity_threshold=options.dedup_similarity_threshold
-        )
-        rrf_ms = (time.perf_counter() - rrf_start) * 1000.0
-
-        # Stage 2.5: Fail-closed authoritative candidate validation across all sandbox result lists (P3-F01)
-        deduped, dense_candidates, sparse_candidates = await self._validate_candidates_fail_closed(
-            deduped,
+        # Stage 2.5: Fail-closed authoritative candidate validation across all sandbox result lists before dedup (P3-F01)
+        merged, dense_candidates, sparse_candidates = await self._validate_candidates_fail_closed(
+            merged,
             tenant_id,
             dense_candidates=dense_candidates,
             sparse_candidates=sparse_candidates,
         )
         dense_candidates = dense_candidates or []
         sparse_candidates = sparse_candidates or []
+        deduped = FusionEngine.deduplicate_candidates(
+            merged, similarity_threshold=options.dedup_similarity_threshold
+        )
+        rrf_ms = (time.perf_counter() - rrf_start) * 1000.0
 
         rerank_start = time.perf_counter()
         rerank_input = [c.model_copy(deep=True) for c in deduped[: self._get_rerank_candidate_cap()]]

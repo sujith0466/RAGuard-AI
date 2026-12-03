@@ -143,12 +143,18 @@ class AIWrapperService:
             if not member.scalar_one_or_none():
                 raise WorkspaceValidationError("User is not an active member of this workspace.")
 
-            # Ready KB Check
+            # Ready KB Check (excluding soft-deleted documents and soft-deleted folders)
+            from backend.models.entities.folder import Folder
             docs = await session.execute(
-                select(Document.id).where(
+                select(Document.id)
+                .outerjoin(Folder, Document.folder_id == Folder.id)
+                .where(
                     Document.tenant_id == str(req.tenant_id),
-                    Document.status == DocumentStatus.READY
-                ).limit(1)
+                    Document.status == DocumentStatus.READY,
+                    Document.is_deleted.is_(False),
+                    Document.folder_id.is_(None) | Folder.is_deleted.is_(False),
+                )
+                .limit(1)
             )
             if not docs.scalar_one_or_none():
                 raise WorkspaceValidationError("No READY documents in knowledge base.")
@@ -234,7 +240,7 @@ class AIWrapperService:
             search_req = SearchRequestDTO(
                 tenant_id=request.tenant_id,
                 workspace_id=request.workspace_id,
-                query=retrieval_query,
+                query=retrieval_query[:2000],
                 top_k=5,
             )
 
@@ -324,6 +330,7 @@ class AIWrapperService:
                 evidence_chunks=evidence_chunks,
                 correlation_id=correlation_id,
                 tenant_id=str(request.tenant_id),
+                workspace_id=request.workspace_id,
                 conversation_history=request.conversation_history or [],
                 stream=True,
                 temperature=request.temperature if request.temperature is not None else 0.1,

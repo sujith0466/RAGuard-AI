@@ -123,7 +123,7 @@ class JobRepository:
             select(ProcessingJob)
             .join(Document, ProcessingJob.document_id == Document.id)
             .where(
-                ProcessingJob.status == "DLQ",
+                ProcessingJob.status.in_(["DLQ", "FAILED"]),
                 ProcessingJob.is_deleted.is_(False),
                 Document.is_deleted.is_(False),
             )
@@ -188,7 +188,15 @@ class JobRepository:
         from datetime import timedelta
         threshold = datetime.now(UTC) - timedelta(minutes=threshold_minutes)
         stmt = select(ProcessingJob).where(
-            ProcessingJob.status.in_(["CLAIMED", "PROCESSING"]),
+            ProcessingJob.status.in_([
+                "CLAIMED",
+                "PROCESSING",
+                "FETCHING",
+                "VALIDATING",
+                "EXTRACTING",
+                "OCR",
+                "MANIFEST_GENERATING",
+            ]),
             ProcessingJob.claimed_at < threshold,
             ProcessingJob.is_deleted.is_(False),
         )

@@ -52,13 +52,16 @@ class EmbeddingService:
         max_token_quota: int | None = None,
     ) -> EmbeddingJob:
         """Verify quota and chunks, create an `EmbeddingJob`, and publish initiation event."""
-        # Check available unindexed chunks
+        # Check available unindexed chunks (or all chunks when force_reembed=True)
         chunks = await self.repository.get_unembedded_chunks(
-            tenant_id, document_version_id, batch_size=1000
+            tenant_id,
+            document_version_id,
+            batch_size=1000,
+            include_embedded=force_reembed,
         )
-        if not chunks and not force_reembed:
+        if not chunks:
             raise InvalidInputError(
-                "No unindexed chunks found for the specified document version."
+                "No chunks found for the specified document version."
             )
 
         # Enforce multi-tenant token quota (`EMB_002`)
@@ -93,6 +96,30 @@ class EmbeddingService:
             resolved_model = emb_settings.local_model
 
         manager = EmbeddingManager(provider_name=resolved_provider, model_name=resolved_model)
+
+        # F014: Prevent mixing incompatible vector dimensions within a tenant collection
+        if (provider is not None or model_name is not None) and not force_reembed:
+            try:
+                from sqlalchemy import select
+                from backend.modules.embedding.models.chunk_embedding import ChunkEmbedding
+
+                dim_res = await self.repository.session.execute(
+                    select(ChunkEmbedding.dimension)
+                    .where(
+                        ChunkEmbedding.tenant_id == tenant_id,
+                        ChunkEmbedding.is_deleted.is_(False),
+                    )
+                    .limit(1)
+                )
+                existing_dim = dim_res.scalar_one_or_none()
+                if isinstance(existing_dim, int) and existing_dim != manager.dimension:
+                    raise InvalidInputError(
+                        f"Requested model '{manager.model_name}' ({manager.dimension}-dim) conflicts with existing tenant embeddings ({existing_dim}-dim)."
+                    )
+            except InvalidInputError:
+                raise
+            except Exception:
+                pass
 
         job = EmbeddingJob(
             tenant_id=tenant_id,
@@ -160,12 +187,18 @@ class EmbeddingService:
             provider_name=job.provider, model_name=job.model_name
         )
 
+        last_chunk_index = -1
         while True:
             chunks = await self.repository.get_unembedded_chunks(
-                tenant_id, job.document_version_id, batch_size=batch_size
+                tenant_id,
+                job.document_version_id,
+                batch_size=batch_size,
+                after_chunk_index=last_chunk_index,
+                include_embedded=force_reembed,
             )
             if not chunks:
                 break
+            last_chunk_index = chunks[-1].chunk_index
 
             cached_chunks: list[DocumentChunk] = []
             cached_embeddings_to_insert: list[ChunkEmbedding] = []
@@ -202,81 +235,54 @@ class EmbeddingService:
             else:
                 missing_chunks = list(chunks)
 
-            # Milestone 5 (AUD-010): Distributed chunk embedding lock with Redis outage fallback
-            chunks_to_vectorize = []
+            # OPT-1: Single version-level distributed lock + single batch cache re-check (replaces N+1 per-chunk locks/queries)
+            chunks_to_vectorize: list[DocumentChunk] = []
             acquired_locks = []
 
-            for chunk in missing_chunks:
-                lock_name = f"embed:{tenant_id}:{chunk.content_hash}"
+            if missing_chunks:
+                version_lock_name = f"embed:version:{tenant_id}:{job.document_version_id}"
                 try:
-                    lock_ctx = acquire_lock(lock_name, timeout=30, acquire_timeout=10)
-                    token = await lock_ctx.__aenter__()
+                    lock_ctx = acquire_lock(version_lock_name, timeout=120, acquire_timeout=10)
+                    await lock_ctx.__aenter__()
                     acquired_locks.append(lock_ctx)
-
-                    # Re-check cache under lock in case another worker vectorized it while waiting
-                    recheck_map = await self.repository.get_existing_embeddings_by_hashes(
-                        [chunk.content_hash], tenant_id, job.provider, job.model_name
-                    )
-                    cached_rec = recheck_map.get(chunk.content_hash)
-                    if (
-                        cached_rec is not None
-                        and cached_rec.dimension == manager.dimension
-                        and isinstance(cached_rec.embedding_vector, list)
-                        and len(cached_rec.embedding_vector) == manager.dimension
-                    ):
-                        cached_chunks.append(chunk)
-                        cached_embeddings_to_insert.append(
-                            ChunkEmbedding(
-                                tenant_id=tenant_id,
-                                chunk_id=chunk.id,
-                                document_version_id=job.document_version_id,
-                                content_hash=chunk.content_hash,
-                                provider=job.provider,
-                                model_name=job.model_name,
-                                dimension=manager.dimension,
-                                embedding_vector=cached_rec.embedding_vector,
-                            )
-                        )
-                    else:
-                        chunks_to_vectorize.append(chunk)
-                except LockAcquisitionError:
-                    # Acquisition timed out (10s) — re-check cache to see if prior holder completed
-                    recheck_map = await self.repository.get_existing_embeddings_by_hashes(
-                        [chunk.content_hash], tenant_id, job.provider, job.model_name
-                    )
-                    cached_rec = recheck_map.get(chunk.content_hash)
-                    if (
-                        cached_rec is not None
-                        and cached_rec.dimension == manager.dimension
-                        and isinstance(cached_rec.embedding_vector, list)
-                        and len(cached_rec.embedding_vector) == manager.dimension
-                    ):
-                        cached_chunks.append(chunk)
-                        cached_embeddings_to_insert.append(
-                            ChunkEmbedding(
-                                tenant_id=tenant_id,
-                                chunk_id=chunk.id,
-                                document_version_id=job.document_version_id,
-                                content_hash=chunk.content_hash,
-                                provider=job.provider,
-                                model_name=job.model_name,
-                                dimension=manager.dimension,
-                                embedding_vector=cached_rec.embedding_vector,
-                            )
-                        )
-                    else:
-                        # Proceed with vectorization as fallback (at-least-once guarantee)
-                        chunks_to_vectorize.append(chunk)
-                except Exception as redis_err:
-                    # Redis outage fallback: log warning and proceed without distributed locking.
-                    # Database integrity is enforced by schema unique constraints.
+                except (LockAcquisitionError, Exception) as lock_err:
                     logger.warning(
-                        "Redis distributed lock unavailable during embedding; falling back to optimistic DB execution",
-                        chunk_hash=chunk.content_hash,
+                        "Redis version lock skipped/unavailable during embedding; proceeding with batch re-check",
+                        version_id=str(job.document_version_id),
                         tenant_id=tenant_id,
-                        error=str(redis_err),
+                        error=str(lock_err),
                     )
-                    chunks_to_vectorize.append(chunk)
+
+                if not force_reembed:
+                    missing_hashes = [c.content_hash for c in missing_chunks]
+                    recheck_map = await self.repository.get_existing_embeddings_by_hashes(
+                        missing_hashes, tenant_id, job.provider, job.model_name
+                    )
+                    for chunk in missing_chunks:
+                        cached_rec = recheck_map.get(chunk.content_hash)
+                        if (
+                            cached_rec is not None
+                            and cached_rec.dimension == manager.dimension
+                            and isinstance(cached_rec.embedding_vector, list)
+                            and len(cached_rec.embedding_vector) == manager.dimension
+                        ):
+                            cached_chunks.append(chunk)
+                            cached_embeddings_to_insert.append(
+                                ChunkEmbedding(
+                                    tenant_id=tenant_id,
+                                    chunk_id=chunk.id,
+                                    document_version_id=job.document_version_id,
+                                    content_hash=chunk.content_hash,
+                                    provider=job.provider,
+                                    model_name=job.model_name,
+                                    dimension=manager.dimension,
+                                    embedding_vector=cached_rec.embedding_vector,
+                                )
+                            )
+                        else:
+                            chunks_to_vectorize.append(chunk)
+                else:
+                    chunks_to_vectorize = list(missing_chunks)
 
             # Fast-path for already vectorized chunks (Zero-call idempotency check)
             if cached_chunks:
@@ -464,7 +470,8 @@ class EmbeddingService:
                 await self.event_dispatcher.publish(
                     EmbeddingDomainEvent(
                         event_type=EventType.EMBEDDING_PROGRESS, payload=payload
-                    )
+                    ),
+                    await_delivery=True,
                 )
 
         completed_job = await self.repository.update_job_progress(
@@ -488,7 +495,8 @@ class EmbeddingService:
             await self.event_dispatcher.publish(
                 EmbeddingDomainEvent(
                     event_type=EventType.EMBEDDING_COMPLETED, payload=payload
-                )
+                ),
+                await_delivery=True,
             )
 
         logger.info("embedding_job_completed", job_id=job_id, tenant_id=tenant_id)

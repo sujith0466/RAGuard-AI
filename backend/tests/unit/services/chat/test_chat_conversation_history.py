@@ -370,9 +370,10 @@ async def test_hist_16_orchestrator_internal_error_handling():
         ):
             events.append(chunk)
 
-    assert len(events) == 1
-    assert "event: error" in events[0]
-    data_line = [line for line in events[0].splitlines() if line.startswith("data: ")][0]
+    assert len(events) == 2
+    assert "event: progress" in events[0]
+    assert "event: error" in events[-1]
+    data_line = [line for line in events[-1].splitlines() if line.startswith("data: ")][0]
     payload = json.loads(data_line[6:])
     assert payload["code"] == "INTERNAL_ERROR"
     assert payload["message"] == "An internal error occurred during generation."
@@ -423,9 +424,10 @@ async def test_hist_17_orchestrator_timeout_handling():
         ):
             events.append(chunk)
 
-    assert len(events) == 1
-    assert "event: error" in events[0]
-    data_line = [line for line in events[0].splitlines() if line.startswith("data: ")][0]
+    assert len(events) == 2
+    assert "event: progress" in events[0]
+    assert "event: error" in events[-1]
+    data_line = [line for line in events[-1].splitlines() if line.startswith("data: ")][0]
     payload = json.loads(data_line[6:])
     assert payload["code"] == "STREAM_TIMEOUT"
     assert payload["message"] == "The AI engine took too long to respond. Please try again."
@@ -476,9 +478,10 @@ async def test_hist_18_orchestrator_policy_violation_handling():
         ):
             events.append(chunk)
 
-    assert len(events) == 1
-    assert "event: error" in events[0]
-    data_line = [line for line in events[0].splitlines() if line.startswith("data: ")][0]
+    assert len(events) == 2
+    assert "event: progress" in events[0]
+    assert "event: error" in events[-1]
+    data_line = [line for line in events[-1].splitlines() if line.startswith("data: ")][0]
     payload = json.loads(data_line[6:])
     assert payload["code"] == "POLICY_VIOLATION"
     assert payload["message"] == "DLP filter blocked output"

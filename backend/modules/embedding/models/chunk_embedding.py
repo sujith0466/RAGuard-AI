@@ -43,7 +43,10 @@ class ChunkEmbedding(BaseModel):
         nullable=False,
     )
     document_version_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), index=True, nullable=False
+        UUID(as_uuid=True),
+        ForeignKey("document_versions.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
     )
     content_hash: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     provider: Mapped[str] = mapped_column(String(50), nullable=False)

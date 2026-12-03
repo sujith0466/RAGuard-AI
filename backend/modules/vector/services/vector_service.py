@@ -58,6 +58,8 @@ RESERVED_PAYLOAD_FIELDS: frozenset[str] = frozenset({
     "final_url",
     "title",
     "created_at",
+    "score",
+    "folder_id",
 })
 
 
@@ -141,9 +143,22 @@ class VectorStorageService:
         await self.repo.update_sync_status(metadata_record.id, status="PROCESSING")
 
         # Fetch document to attach user_metadata and website provenance
+        from backend.document.models.status import DocumentStatus
         from backend.document.repositories.document_repository import DocumentRepository
         doc_repo = DocumentRepository()
         doc = await doc_repo.get_by_id(doc_uuid, tenant_id, self.session)
+        if (
+            doc is None
+            or getattr(doc, "is_deleted", False) is True
+            or getattr(doc, "status", None) in (DocumentStatus.ARCHIVED, DocumentStatus.DELETED)
+        ):
+            await self.repo.update_sync_status(
+                metadata_record.id,
+                status="FAILED",
+                error_message="Parent document missing, deleted, or archived; aborted vector sync.",
+            )
+            log.warning("Aborted vector sync because parent document is missing, deleted, or archived")
+            return 0
         doc_user_meta = getattr(doc, "user_metadata", {}) or {}
         raw_user_meta = dict(doc_user_meta) if isinstance(doc_user_meta, dict) else {}
         clean_user_meta = {
@@ -201,7 +216,15 @@ class VectorStorageService:
                 chunk = chunks_map.get(emb.chunk_id) or chunks_map.get(
                     str(emb.chunk_id)
                 )
+                raw_chunk_meta = getattr(chunk, "metadata_json", None) if chunk else None
+                clean_chunk_meta: dict[str, Any] = {}
+                if isinstance(raw_chunk_meta, dict):
+                    for k, v in raw_chunk_meta.items():
+                        ks = str(k)
+                        if ks not in RESERVED_PAYLOAD_FIELDS and not ks.startswith("__"):
+                            clean_chunk_meta[ks] = v
                 payload: dict[str, Any] = {
+                    **clean_chunk_meta,
                     **clean_user_meta,  # Inject dynamic metadata tags (sanitized)
                     "tenant_id": tenant_id,
                     "document_id": str(doc_uuid),
@@ -242,8 +265,10 @@ class VectorStorageService:
                     )
                 )
 
-            # 7. Batch upsert points into Qdrant
-            VECTOR_UPSERT_BATCH_SIZE = 500
+            # 7. Batch upsert points into Qdrant (respecting settings.qdrant.batch_size_limit)
+            VECTOR_UPSERT_BATCH_SIZE = max(
+                1, int(getattr(settings.qdrant, "batch_size_limit", 100) or 100)
+            )
             upserted_count = 0
             for i in range(0, len(points), VECTOR_UPSERT_BATCH_SIZE):
                 batch = points[i : i + VECTOR_UPSERT_BATCH_SIZE]
@@ -273,7 +298,8 @@ class VectorStorageService:
             await self.dispatcher.publish(
                 VectorDomainEvent(
                     event_type=EventType.VECTORS_INDEXED, payload=payload_event
-                )
+                ),
+                await_delivery=True,
             )
 
             return upserted_count
@@ -412,12 +438,29 @@ class VectorStorageService:
         )
         log = logger.bind(tenant_id=tenant_id, document_id=str(doc_uuid), keeping_version=str(ver_uuid))
 
-        meta_stmt = select(VectorIndexMetadata).where(
-            VectorIndexMetadata.tenant_id == tenant_id,
-            VectorIndexMetadata.document_id == doc_uuid,
-            VectorIndexMetadata.document_version_id != ver_uuid,
-            VectorIndexMetadata.is_deleted.is_(False),
+        from backend.document.models.document import DocumentVersion
+
+        cur_ver = (
+            await self.session.execute(
+                select(DocumentVersion.version_number).where(DocumentVersion.id == ver_uuid)
+            )
+        ).scalar_one_or_none()
+
+        meta_stmt = (
+            select(VectorIndexMetadata)
+            .join(
+                DocumentVersion,
+                VectorIndexMetadata.document_version_id == DocumentVersion.id,
+            )
+            .where(
+                VectorIndexMetadata.tenant_id == tenant_id,
+                VectorIndexMetadata.document_id == doc_uuid,
+                VectorIndexMetadata.document_version_id != ver_uuid,
+                VectorIndexMetadata.is_deleted.is_(False),
+            )
         )
+        if cur_ver is not None:
+            meta_stmt = meta_stmt.where(DocumentVersion.version_number < cur_ver)
         meta_records = (await self.session.execute(meta_stmt)).scalars().all()
 
         if not meta_records:
@@ -493,12 +536,19 @@ class VectorStorageService:
                         )
                         rec.is_deleted = True
                     except Exception as exc:
-                        logger.warning(
-                            "Reconciliation purge retry failed",
-                            metadata_id=str(rec.id),
-                            tenant_id=rec.tenant_id,
-                            error=str(exc),
-                        )
+                        err_lower = str(exc).lower()
+                        if "not found" in err_lower or "collectionnotfound" in err_lower or "404" in err_lower:
+                            await self.repo.update_sync_status(
+                                rec.id, status="FAILED", error_message="Collection absent; marked purged"
+                            )
+                            rec.is_deleted = True
+                        else:
+                            logger.warning(
+                                "Reconciliation purge retry failed",
+                                metadata_id=str(rec.id),
+                                tenant_id=rec.tenant_id,
+                                error=str(exc),
+                            )
 
                 await self.session.flush()
                 logger.info("Completed superseded vector reconciliation", reconciled_ops=reconciled_ops)

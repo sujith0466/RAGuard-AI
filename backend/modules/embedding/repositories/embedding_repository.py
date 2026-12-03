@@ -89,8 +89,17 @@ class EmbeddingRepository(BaseRepository[EmbeddingJob], IEmbeddingRepository):
         step_metrics_update: dict | None = None,
         fallback_provider: str | None = None,
     ) -> EmbeddingJob | None:
-        """Atomically update job progress counters, tokens, and status."""
-        job = await self.get_job_by_id_and_tenant(job_id, tenant_id)
+        """Atomically update job progress counters, tokens, and status using row-level locking."""
+        stmt = (
+            select(EmbeddingJob)
+            .where(
+                EmbeddingJob.id == job_id,
+                EmbeddingJob.tenant_id == tenant_id,
+                EmbeddingJob.is_deleted.is_(False),
+            )
+            .with_for_update()
+        )
+        job = (await self.session.execute(stmt)).scalar_one_or_none()
         if not job:
             return None
 
@@ -131,16 +140,21 @@ class EmbeddingRepository(BaseRepository[EmbeddingJob], IEmbeddingRepository):
         tenant_id: str,
         document_version_id: uuid.UUID,
         batch_size: int = 100,
+        after_chunk_index: int = -1,
+        include_embedded: bool = False,
     ) -> Sequence[DocumentChunk]:
-        """Fetch up to `batch_size` unindexed `DocumentChunk` items (`is_embedded=False`)."""
+        """Fetch up to `batch_size` `DocumentChunk` items (unembedded by default, or all when `include_embedded=True`)."""
+        conditions = [
+            DocumentChunk.tenant_id == tenant_id,
+            DocumentChunk.document_version_id == document_version_id,
+            DocumentChunk.is_deleted.is_(False),
+            DocumentChunk.chunk_index > after_chunk_index,
+        ]
+        if not include_embedded:
+            conditions.append(DocumentChunk.is_embedded.is_(False))
         stmt = (
             select(DocumentChunk)
-            .where(
-                DocumentChunk.tenant_id == tenant_id,
-                DocumentChunk.document_version_id == document_version_id,
-                DocumentChunk.is_deleted.is_(False),
-                DocumentChunk.is_embedded.is_(False),
-            )
+            .where(*conditions)
             .order_by(DocumentChunk.chunk_index.asc())
             .limit(batch_size)
         )
@@ -203,9 +217,45 @@ class EmbeddingRepository(BaseRepository[EmbeddingJob], IEmbeddingRepository):
         return cached_map
 
     async def bulk_insert_chunk_embeddings(self, records: list[ChunkEmbedding]) -> int:
-        """Bulk insert `ChunkEmbedding` records into staging storage (`chunk_embeddings`)."""
+        """Bulk upsert `ChunkEmbedding` records into staging storage (`chunk_embeddings`)."""
         if not records:
             return 0
+        bind = self.session.bind
+        dialect_name = bind.dialect.name if bind is not None else ""
+        if dialect_name == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+            values = [
+                {
+                    "id": r.id or uuid.uuid4(),
+                    "tenant_id": r.tenant_id,
+                    "document_version_id": r.document_version_id,
+                    "chunk_id": r.chunk_id,
+                    "content_hash": r.content_hash,
+                    "provider": r.provider,
+                    "model_name": r.model_name,
+                    "dimension": r.dimension,
+                    "embedding_vector": r.embedding_vector,
+                }
+                for r in records
+            ]
+            stmt = pg_insert(ChunkEmbedding).values(values)
+            stmt = stmt.on_conflict_do_update(
+                constraint="uq_chunk_embeddings_tenant_chunk",
+                set_={
+                    "provider": stmt.excluded.provider,
+                    "model_name": stmt.excluded.model_name,
+                    "dimension": stmt.excluded.dimension,
+                    "embedding_vector": stmt.excluded.embedding_vector,
+                    "content_hash": stmt.excluded.content_hash,
+                    "document_version_id": stmt.excluded.document_version_id,
+                    "is_deleted": False,
+                },
+            )
+            await self.session.execute(stmt)
+            await self.session.flush()
+            return len(records)
+
         self.session.add_all(records)
         await self.session.flush()
         return len(records)

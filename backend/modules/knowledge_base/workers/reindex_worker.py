@@ -53,10 +53,19 @@ async def _process_reindex_job_async(job_id: UUID) -> None:
                 # We'll insert points into the staging collection
 
                 points: list[PointStruct] = []
-                dim = 1536 if "openai" in job.target_model else 768
+                from backend.modules.embedding.providers.local_provider import LOCAL_MODEL_DIMENSIONS
+                from backend.modules.embedding.providers.cohere_provider import COHERE_MODEL_DIMENSIONS
+                from backend.modules.embedding.providers.openai_provider import OPENAI_MODEL_DIMENSIONS
+
+                dim = (
+                    LOCAL_MODEL_DIMENSIONS.get(job.target_model)
+                    or OPENAI_MODEL_DIMENSIONS.get(job.target_model)
+                    or COHERE_MODEL_DIMENSIONS.get(job.target_model)
+                    or (3072 if "text-embedding-3-large" in job.target_model else 1536 if "openai" in job.target_model or "text-embedding" in job.target_model else 384)
+                )
 
                 for _idx, chunk in enumerate(chunks):
-                    # Mocking new vector based on target_model dimension
+                    # Worker remains disabled per P3 protection; use chunk.content when active
                     mock_vector = [0.0] * dim
                     points.append(
                         PointStruct(
@@ -66,7 +75,7 @@ async def _process_reindex_job_async(job_id: UUID) -> None:
                                 "workspace_id": str(job.workspace_id),
                                 "document_id": str(doc.id),
                                 "chunk_id": str(chunk.id),
-                                "text": chunk.text,
+                                "text": chunk.content,
                             }
                         )
                     )

@@ -107,12 +107,15 @@ class DocumentChunkRepository(BaseRepository[DocumentChunk]):
         self, tenant_id: str
     ) -> Sequence[DocumentChunk]:
         """Fetch all chunks for a tenant that belong to active versions of READY, non-deleted documents."""
+        from sqlalchemy.orm import selectinload
+
         from backend.document.models.document import Document, DocumentVersion
         from backend.document.models.status import DocumentStatus
         from backend.models.entities.folder import Folder
 
         stmt = (
             select(DocumentChunk)
+            .options(selectinload(DocumentChunk.document))
             .join(Document, DocumentChunk.document_id == Document.id)
             .join(DocumentVersion, DocumentChunk.document_version_id == DocumentVersion.id)
             .outerjoin(Folder, Document.folder_id == Folder.id)

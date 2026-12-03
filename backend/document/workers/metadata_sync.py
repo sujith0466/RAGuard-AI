@@ -39,4 +39,9 @@ async def _async_sync_metadata(document_id: uuid.UUID, tenant_id: str) -> None:
 
         vector_service = VectorStorageService(session=session)
         await vector_service.sync_metadata(doc)
+        try:
+            from backend.modules.retrieval.services.bm25_manager import get_sparse_index_manager
+            await get_sparse_index_manager().invalidate_index(str(doc.tenant_id))
+        except Exception as bm25_err:
+            logger.warning("Failed to invalidate BM25 after metadata sync", error=str(bm25_err))
         logger.info(f"Successfully synced metadata for document {document_id}")

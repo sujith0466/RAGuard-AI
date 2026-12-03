@@ -34,7 +34,9 @@ class FailedJobDiagnostics(BaseModel):
         String(50), default="PENDING_TRIAGE", index=True, nullable=False
     )
     resolved_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
     )
     resolved_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True

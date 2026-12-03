@@ -11,6 +11,33 @@ from backend.document.models.status import DocumentStatus
 
 logger = structlog.get_logger(__name__)
 
+
+async def _record_listener_failure(doc_id_raw: object, stage: str, exc: Exception) -> None:
+    """Persist stage handoff failure to Document/ProcessingJob on unhandled listener exceptions."""
+    if not doc_id_raw:
+        return
+    try:
+        from backend.database.engine import get_session_factory
+        from backend.document.models.document import Document
+        from backend.document.services.failure_service import PipelineFailureSynchronizer
+
+        doc_uuid = uuid.UUID(str(doc_id_raw))
+        async with get_session_factory()() as err_session:
+            doc = await err_session.get(Document, doc_uuid)
+            if doc:
+                await PipelineFailureSynchronizer.record_pipeline_failure(
+                    session=err_session,
+                    document_id=doc.id,
+                    failing_stage=stage,
+                    error_code="LISTENER_HANDOFF_FAILED",
+                    error_message=f"Pipeline listener failure at {stage}: {exc!s}",
+                    exception=exc,
+                    tenant_id=doc.tenant_id,
+                    version_id=doc.latest_version_id,
+                )
+    except Exception as sync_err:
+        logger.error("Failed to record listener failure", stage=stage, error=str(sync_err))
+
 async def handle_document_processed(event) -> None:
     """Trigger chunking when ingestion is complete."""
     logger.info("Pipeline Orchestrator: Received DocumentProcessed event, triggering chunking", event_id=event.event_id)
@@ -30,6 +57,9 @@ async def handle_document_processed(event) -> None:
             if not doc:
                 logger.error("Document not found in db", doc_id=doc_id)
                 return
+            if doc.is_deleted or doc.status in (DocumentStatus.ARCHIVED, DocumentStatus.DELETED):
+                logger.info("Skipping chunking dispatch for deleted/archived document", doc_id=doc_id, status=doc.status)
+                return
 
             tenant_id = doc.tenant_id
             document_id = str(doc.id)
@@ -44,6 +74,20 @@ async def handle_document_processed(event) -> None:
                 or (getattr(payload_obj, "version_id", None) if payload_obj else None)
                 or doc.latest_version_id
             )
+            if not target_ver_id:
+                err = ValueError(f"Document '{document_id}' has no target_ver_id for chunking dispatch.")
+                logger.error("Missing version_id for chunking dispatch", document_id=document_id)
+                await PipelineFailureSynchronizer.record_pipeline_failure(
+                    session=session,
+                    document_id=doc.id,
+                    failing_stage="chunking_dispatch",
+                    error_code="MISSING_VERSION_ID",
+                    error_message=str(err),
+                    exception=err,
+                    tenant_id=tenant_id,
+                    version_id=None,
+                )
+                return
             version_id = str(target_ver_id)
 
             logger.info("Dispatching chunking task", document_id=document_id, version_id=version_id)
@@ -66,10 +110,12 @@ async def handle_document_processed(event) -> None:
                     error_message=f"Broker dispatch failed: {dispatch_exc!s}",
                     exception=dispatch_exc,
                     tenant_id=tenant_id,
-                    version_id=uuid.UUID(version_id) if version_id else None,
+                    version_id=uuid.UUID(version_id) if target_ver_id else None,
                 )
     except Exception as e:
         logger.error("Pipeline Orchestrator: Failed to handle document processed", error=str(e))
+        doc_id = (event.data.get("document_id") if isinstance(getattr(event, "data", None), dict) else None) or getattr(event, "document_id", None)
+        await _record_listener_failure(doc_id, "document_processed_listener", e)
 
 
 async def handle_chunking_completed(event) -> None:
@@ -95,7 +141,7 @@ async def handle_chunking_completed(event) -> None:
             if not doc_id:
                 return
             doc = await session.get(Document, uuid.UUID(str(doc_id)))
-            if not doc:
+            if not doc or doc.is_deleted or doc.status in (DocumentStatus.ARCHIVED, DocumentStatus.DELETED):
                 return
 
             target_ver_id = (
@@ -188,7 +234,7 @@ async def handle_chunking_completed(event) -> None:
                         tenant_id=doc.tenant_id,
                         version_id=target_ver_uuid,
                     )
-                    raise quota_err
+                    return
             job = await emb_service.initiate_embedding_job(
                 tenant_id=doc.tenant_id,
                 document_id=doc.id,
@@ -224,6 +270,10 @@ async def handle_chunking_completed(event) -> None:
                 )
     except Exception as e:
         logger.error("Pipeline Orchestrator: Failed to handle chunking completed", error=str(e))
+        payload_obj = getattr(event, "payload", None)
+        event_data = getattr(event, "data", {}) if isinstance(getattr(event, "data", None), dict) else {}
+        doc_id = (getattr(payload_obj, "document_id", None) if payload_obj else None) or event_data.get("document_id") or getattr(event, "document_id", None)
+        await _record_listener_failure(doc_id, "chunking_completed_listener", e)
 
 
 async def handle_embedding_completed(event) -> None:
@@ -248,7 +298,7 @@ async def handle_embedding_completed(event) -> None:
             if not doc_id:
                 return
             doc = await session.get(Document, uuid.UUID(str(doc_id)))
-            if not doc:
+            if not doc or doc.is_deleted or doc.status in (DocumentStatus.ARCHIVED, DocumentStatus.DELETED):
                 return
 
             target_ver_id = (
@@ -293,6 +343,10 @@ async def handle_embedding_completed(event) -> None:
                 )
     except Exception as e:
         logger.error("Pipeline Orchestrator: Failed to handle embedding completed", error=str(e))
+        payload_obj = getattr(event, "payload", None)
+        event_data = getattr(event, "data", {}) if isinstance(getattr(event, "data", None), dict) else {}
+        doc_id = (getattr(payload_obj, "document_id", None) if payload_obj else None) or event_data.get("document_id") or getattr(event, "document_id", None)
+        await _record_listener_failure(doc_id, "embedding_completed_listener", e)
 
 async def handle_vector_sync_completed(event) -> None:
     """Mark document as READY and clean up superseded version vectors."""
@@ -313,7 +367,7 @@ async def handle_vector_sync_completed(event) -> None:
             stmt = select(Document).where(Document.id == uuid.UUID(str(doc_id))).with_for_update()
             res = await session.execute(stmt)
             doc = res.scalar_one_or_none()
-            if not doc:
+            if not doc or doc.is_deleted or doc.status in (DocumentStatus.ARCHIVED, DocumentStatus.DELETED):
                 return
 
             event_data = getattr(event, "data", {}) if isinstance(getattr(event, "data", None), dict) else {}
@@ -399,6 +453,10 @@ async def handle_vector_sync_completed(event) -> None:
                 )
     except Exception as e:
         logger.error("Pipeline Orchestrator: Failed to handle vector sync completed", error=str(e))
+        payload_obj = getattr(event, "payload", None)
+        event_data = getattr(event, "data", {}) if isinstance(getattr(event, "data", None), dict) else {}
+        doc_id = (getattr(payload_obj, "document_id", None) if payload_obj else None) or event_data.get("document_id") or getattr(event, "document_id", None)
+        await _record_listener_failure(doc_id, "vector_sync_completed_listener", e)
 
 
 def register_pipeline_listeners() -> None:

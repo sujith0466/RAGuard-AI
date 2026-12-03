@@ -7,14 +7,23 @@ and monitoring tenant KPIs and query audit history (`GET /metrics`, `GET /histor
 
 import uuid
 
-from fastapi import APIRouter, Depends, Header, Query, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from sqlalchemy.ext.asyncio import AsyncSession
 from structlog import get_logger
 
 from backend.api.v1.schemas.common import ResponseMetadata, SuccessResponse
+from backend.core.dependencies.auth import UserContext, require_role
+from backend.core.dependencies.database import get_db
 from backend.core.dependencies.rate_limit import RateLimit
+from backend.core.dependencies.workspace import (
+    get_workspace_member_or_raise,
+    require_workspace_admin_or_owner,
+)
+from backend.core.permissions.rbac import Role
 from backend.modules.retrieval.api.dependencies import (
     get_retrieval_orchestrator,
     get_retrieval_repository,
+    get_sparse_index_manager,
     resolve_tenant,
 )
 from backend.modules.retrieval.repositories.retrieval_repository import RetrievalRepository
@@ -35,6 +44,29 @@ router = APIRouter(prefix="/retrieval", tags=["Hybrid Retrieval Engine"])
 def _build_metadata(request: Request) -> ResponseMetadata:
     req_id = getattr(request.state, "correlation_id", str(uuid.uuid4()))
     return ResponseMetadata(request_id=req_id)
+
+
+async def _authorize_retrieval_access(
+    tenant_id: str,
+    current_user: UserContext,
+    db: AsyncSession,
+    *,
+    admin_only: bool = False,
+) -> None:
+    """Verify active workspace membership (and admin/owner role if ``admin_only``) with fail-closed UUID validation."""
+    user_role = Role.from_str(current_user.role) if isinstance(current_user.role, str) else current_user.role
+    if user_role != Role.PLATFORM_ADMIN:
+        try:
+            ws_uuid = uuid.UUID(str(tenant_id))
+        except (ValueError, TypeError):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: Invalid workspace context.",
+            )
+        if admin_only:
+            await require_workspace_admin_or_owner(ws_uuid, current_user, db)
+        else:
+            await get_workspace_member_or_raise(ws_uuid, current_user, db)
 
 
 def _handle_retrieval_exception(exc: Exception) -> None:
@@ -60,11 +92,14 @@ async def execute_search(
     request_dto: SearchRequestDTO,
     request: Request,
     tenant_id: str = Depends(resolve_tenant),
+    current_user: UserContext = Depends(require_role(Role.VIEWER)),
+    db: AsyncSession = Depends(get_db),
     correlation_id: str | None = Header(default=None, alias="X-Correlation-ID"),
     orchestrator: RetrievalOrchestrator = Depends(get_retrieval_orchestrator),
     _rate_limit: None = Depends(RateLimit("retrieval_search", limit=60, window=60, domain="retrieval", key_type="composite", degradation_policy="fail_open")),
 ) -> SuccessResponse[RetrievalResultDTO]:
     """Execute live multi-stage search with RRF fusion and cross-encoder reranking (`ADR-002`)."""
+    await _authorize_retrieval_access(tenant_id, current_user, db)
     corr_id = correlation_id or getattr(
         request.state, "correlation_id", str(uuid.uuid4())
     )
@@ -93,10 +128,13 @@ async def execute_sandbox(
     request_dto: SearchRequestDTO,
     request: Request,
     tenant_id: str = Depends(resolve_tenant),
+    current_user: UserContext = Depends(require_role(Role.VIEWER)),
+    db: AsyncSession = Depends(get_db),
     correlation_id: str | None = Header(default=None, alias="X-Correlation-ID"),
     orchestrator: RetrievalOrchestrator = Depends(get_retrieval_orchestrator),
 ) -> SuccessResponse[SearchSandboxResponseDTO]:
     """Execute side-by-side search comparing raw dense, sparse, RRF, and reranked candidates (`ADR-005`)."""
+    await _authorize_retrieval_access(tenant_id, current_user, db)
     corr_id = correlation_id or getattr(
         request.state, "correlation_id", str(uuid.uuid4())
     )
@@ -124,9 +162,12 @@ async def execute_sandbox(
 async def get_metrics(
     request: Request,
     tenant_id: str = Depends(resolve_tenant),
+    current_user: UserContext = Depends(require_role(Role.VIEWER)),
+    db: AsyncSession = Depends(get_db),
     repo: RetrievalRepository = Depends(get_retrieval_repository),
 ) -> SuccessResponse[RetrievalMetricsDTO]:
     """Fetch aggregate KPIs including total queries, P95 latency, and average candidate densities."""
+    await _authorize_retrieval_access(tenant_id, current_user, db)
     try:
         metrics = await repo.get_tenant_metrics(tenant_id)
         return SuccessResponse[RetrievalMetricsDTO](
@@ -149,9 +190,12 @@ async def get_history(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     tenant_id: str = Depends(resolve_tenant),
+    current_user: UserContext = Depends(require_role(Role.VIEWER)),
+    db: AsyncSession = Depends(get_db),
     repo: RetrievalRepository = Depends(get_retrieval_repository),
 ) -> SuccessResponse[list[RetrievalQueryLogDTO]]:
     """Fetch paginated search query execution logs for the active tenant namespace."""
+    await _authorize_retrieval_access(tenant_id, current_user, db)
     try:
         logs = await repo.get_query_history(
             tenant_id=tenant_id, limit=limit, offset=offset
@@ -188,13 +232,6 @@ async def get_history(
 
 from typing import Any
 
-from backend.modules.retrieval.api.dependencies import get_sparse_index_manager
-from backend.core.dependencies.auth import UserContext, require_role
-from backend.core.dependencies.database import get_db
-from backend.core.dependencies.workspace import require_workspace_admin_or_owner
-from backend.core.permissions.rbac import Role
-from sqlalchemy.ext.asyncio import AsyncSession
-
 
 @router.post(
     "/bm25/reindex",
@@ -209,14 +246,7 @@ async def admin_reindex_bm25(
     db: AsyncSession = Depends(get_db),
     index_manager: Any = Depends(get_sparse_index_manager),
 ) -> SuccessResponse[dict[str, Any]]:
-    user_role = Role.from_str(current_user.role) if isinstance(current_user.role, str) else current_user.role
-    if user_role != Role.PLATFORM_ADMIN:
-        try:
-            ws_uuid = uuid.UUID(str(tenant_id))
-        except ValueError:
-            ws_uuid = None
-        if ws_uuid is not None:
-            await require_workspace_admin_or_owner(ws_uuid, current_user, db)
+    await _authorize_retrieval_access(tenant_id, current_user, db, admin_only=True)
     try:
         count = await index_manager.rebuild_index(tenant_id)
         return SuccessResponse[dict[str, Any]](
@@ -236,8 +266,11 @@ async def admin_reindex_bm25(
 async def admin_bm25_status(
     request: Request,
     tenant_id: str = Depends(resolve_tenant),
+    current_user: UserContext = Depends(require_role(Role.ADMIN)),
+    db: AsyncSession = Depends(get_db),
     index_manager: Any = Depends(get_sparse_index_manager),
 ) -> SuccessResponse[dict[str, Any]]:
+    await _authorize_retrieval_access(tenant_id, current_user, db, admin_only=True)
     try:
         status_data = index_manager.get_status(tenant_id)
         return SuccessResponse[dict[str, Any]](

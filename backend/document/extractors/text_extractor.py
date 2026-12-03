@@ -42,15 +42,27 @@ class PlainTextExtractor(BaseExtractor):
             raw_bytes = stream.read()
             stream.seek(current_pos)
 
-            # Try UTF-8 first, fallback to latin-1
-            try:
-                text = raw_bytes.decode("utf-8")
-            except UnicodeDecodeError:
-                text = raw_bytes.decode("latin-1", errors="replace")
+            # Try UTF-8-SIG, then UTF-8, fallback to latin-1
+            encoding_used = "utf-8"
+            if raw_bytes.startswith(b"\xef\xbb\xbf"):
+                text = raw_bytes.decode("utf-8-sig")
+                encoding_used = "utf-8-sig"
+            else:
+                try:
+                    text = raw_bytes.decode("utf-8")
+                except UnicodeDecodeError:
+                    text = raw_bytes.decode("latin-1", errors="replace")
+                    encoding_used = "latin-1"
 
             # Clean and count
             words = text.split()
             word_count = len(words)
+            if word_count == 0:
+                raise DocumentDomainException(
+                    code=DocumentErrorCode.EXTRACT_001,
+                    message=f"Extracted text is empty or whitespace-only for '{filename}'.",
+                    detail={"filename": filename},
+                )
             # Estimate pages (~3000 chars or ~500 words per page, minimum 1)
             page_count = max(1, (len(text) + 2999) // 3000)
 
@@ -58,7 +70,7 @@ class PlainTextExtractor(BaseExtractor):
                 text=text,
                 word_count=word_count,
                 page_count=page_count,
-                metadata={"character_count": len(text), "encoding_used": "utf-8"},
+                metadata={"character_count": len(text), "encoding_used": encoding_used},
                 language="en",  # Default placeholder for phase 1 text
                 needs_ocr=False,
             )

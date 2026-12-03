@@ -60,10 +60,13 @@ async def sweep_stale_pipeline_documents(
     oldest_dt = now - timedelta(hours=max_age_hours) if max_age_hours else None
 
     try:
-        # 2. Query for documents stuck in CHUNKING, EMBEDDING, or VECTOR_SYNC
+        # 2. Query for documents stuck in intermediate pipeline states
         stuck_statuses = [
+            DocumentStatus.PROCESSED,
             DocumentStatus.CHUNKING,
+            DocumentStatus.CHUNKED,
             DocumentStatus.EMBEDDING,
+            DocumentStatus.EMBEDDED,
             DocumentStatus.VECTOR_SYNC,
         ]
 
@@ -119,7 +122,7 @@ async def sweep_stale_pipeline_documents(
                             continue
 
                     # Generic doc lock fallback
-                    doc_lock = f"doc_lock:{doc_id_str}"
+                    doc_lock = f"lock:doc_lock:{doc_id_str}"
                     if await redis.exists(doc_lock):
                         logger.info("Document worker lock is active; skipping watchdog sweep", document_id=doc_id_str)
                         continue
@@ -141,18 +144,19 @@ async def sweep_stale_pipeline_documents(
             can_retry = job is not None and (job.retry_count or 0) < (job.max_retries or 3)
 
             if can_retry:
-                # Increment retry count
+                # Increment retry count; preserve COMPLETED on ingestion job if already past extraction
                 previous_retry_count = job.retry_count or 0
                 previous_status = job.status
                 job.retry_count = previous_retry_count + 1
-                job.status = "QUEUED"
+                if previous_status != "COMPLETED":
+                    job.status = "QUEUED"
                 doc.updated_at = now
                 session.add(job)
                 session.add(doc)
 
                 # Re-dispatch based on current stuck stage
                 try:
-                    if doc_status_val == DocumentStatus.VECTOR_SYNC.value:
+                    if doc_status_val in (DocumentStatus.VECTOR_SYNC.value, DocumentStatus.EMBEDDED.value):
                         from backend.modules.vector.workers.tasks import sync_vectors_to_qdrant_task
                         sync_vectors_to_qdrant_task.apply_async(
                             args=[doc_id_str, version_id_str, doc.tenant_id],
@@ -171,6 +175,26 @@ async def sweep_stale_pipeline_documents(
                                 args=[doc.tenant_id, doc_id_str, version_id_str],
                                 queue="ingestion",
                             )
+                    elif doc_status_val == DocumentStatus.CHUNKED.value:
+                        from backend.core.config import get_settings
+                        from backend.modules.embedding.repositories.embedding_repository import EmbeddingRepository
+                        from backend.modules.embedding.services.embedding_service import EmbeddingService
+                        from backend.modules.embedding.workers.tasks import process_embedding_batch_task
+
+                        emb_settings = get_settings().embeddings
+                        emb_svc = EmbeddingService(repository=EmbeddingRepository(session))
+                        new_emb_job = await emb_svc.initiate_embedding_job(
+                            tenant_id=doc.tenant_id,
+                            document_id=doc.id,
+                            document_version_id=uuid.UUID(version_id_str) if version_id_str else doc.latest_version_id,
+                            provider=emb_settings.default_provider,
+                            model_name=emb_settings.local_model if emb_settings.default_provider == "local" else emb_settings.openai_model,
+                            batch_size=emb_settings.batch_size,
+                        )
+                        process_embedding_batch_task.apply_async(
+                            args=[str(new_emb_job.id), doc.tenant_id, emb_settings.batch_size, False],
+                            queue="embeddings",
+                        )
                     else:
                         from backend.modules.chunking.workers.tasks import process_document_chunking_task
                         process_document_chunking_task.apply_async(
@@ -226,11 +250,15 @@ def sweep_stale_pipeline_documents_task(self):
     import asyncio
 
     async def _run():
-        session_factory = get_session_factory()
-        async with session_factory() as session:
-            count = await sweep_stale_pipeline_documents(stale_threshold_minutes=15, session=session)
-            if count > 0:
-                await session.commit()
-                logger.info("Watchdog sweep recovered stuck pipeline documents", count=count)
+        from backend.cache.client import disconnect_redis_pool
+        try:
+            session_factory = get_session_factory()
+            async with session_factory() as session:
+                count = await sweep_stale_pipeline_documents(stale_threshold_minutes=15, session=session)
+                if count > 0:
+                    await session.commit()
+                    logger.info("Watchdog sweep recovered stuck pipeline documents", count=count)
+        finally:
+            await disconnect_redis_pool()
 
     return asyncio.run(_run())

@@ -32,8 +32,14 @@ class TesseractOCREngine(OCREngine):
             img_bytes = stream.read()
             stream.seek(current_pos)
 
+            import threading
+            import time
+
+            cancel_event = threading.Event()
+
             def _run_tesseract_sync() -> tuple[str, list[str], int, list[dict[str, int]]]:
                 t_val = timeout_seconds if timeout_seconds is not None and timeout_seconds > 0 else 0
+                deadline = (time.monotonic() + t_val) if t_val > 0 else None
 
                 # Check if input is a PDF (PDF magic bytes `%PDF-`)
                 if img_bytes.startswith(b"%PDF-"):
@@ -54,9 +60,17 @@ class TesseractOCREngine(OCREngine):
                     page_count = len(pdf)
                     try:
                         for page_idx, page in enumerate(pdf, start=1):
+                            if cancel_event.is_set():
+                                break
+                            per_page_timeout = 0.0
+                            if deadline is not None:
+                                remaining = deadline - time.monotonic()
+                                if remaining <= 0:
+                                    raise TimeoutError(f"OCR total deadline exceeded at page {page_idx}")
+                                per_page_timeout = max(0.1, remaining)
                             image = page.render(scale=2).to_pil()
                             try:
-                                page_text = (pytesseract.image_to_string(image, timeout=t_val) or "").strip()
+                                page_text = (pytesseract.image_to_string(image, timeout=per_page_timeout) or "").strip()
                                 if page_text:
                                     if all_text:
                                         cursor += 2
@@ -84,7 +98,11 @@ class TesseractOCREngine(OCREngine):
                     img.close()
 
             # Offload blocking image decode and subprocess execution to worker thread
-            text, words, page_count, page_spans = await asyncio.to_thread(_run_tesseract_sync)
+            try:
+                text, words, page_count, page_spans = await asyncio.to_thread(_run_tesseract_sync)
+            except (TimeoutError, asyncio.CancelledError):
+                cancel_event.set()
+                raise
 
             return OCRResult(
                 text=text.strip(),

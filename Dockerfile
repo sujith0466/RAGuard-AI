@@ -25,7 +25,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 # Install runtime deps only
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libpq5 curl \
+    libpq5 curl tesseract-ocr \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy installed packages from builder

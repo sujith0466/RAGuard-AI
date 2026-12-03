@@ -46,8 +46,8 @@ def sanitize_filename(filename: str, max_length: int = 255) -> str:
     # 3. Strip control bytes and prohibited filesystem symbols
     clean_name = ILLEGAL_FILENAME_CHARS.sub("_", basename).strip()
 
-    # 4. Strip leading dots or whitespace
-    clean_name = clean_name.lstrip(". ").rstrip(" ")
+    # 4. Strip leading/trailing dots or whitespace and guard Windows reserved device names
+    clean_name = clean_name.strip(". ")
 
     if not clean_name:
         raise DocumentDomainException(
@@ -55,6 +55,14 @@ def sanitize_filename(filename: str, max_length: int = 255) -> str:
             message="Filename became empty after security sanitization.",
             detail={"original_filename": filename},
         )
+
+    stem_upper, ext_part = os.path.splitext(clean_name)
+    if stem_upper.upper() in {
+        "CON", "PRN", "AUX", "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }:
+        clean_name = f"_{stem_upper}{ext_part}"
 
     # 5. Enforce length truncation while preserving extension
     if len(clean_name) > max_length:

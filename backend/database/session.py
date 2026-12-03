@@ -27,7 +27,10 @@ async def rls_session(tenant_id: str | uuid.UUID) -> AsyncGenerator[AsyncSession
     async with factory() as session:
         try:
             # Enforce RLS context at the transaction level
-            await session.execute(text(f"SET LOCAL app.current_tenant_id = '{tenant_str}'"))
+            await session.execute(
+                text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"),
+                {"tenant_id": tenant_str},
+            )
             yield session
             await session.commit()
         except Exception:

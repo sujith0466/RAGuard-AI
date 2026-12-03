@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 import uuid
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class ChunkDTO(BaseModel):
@@ -53,6 +53,12 @@ class ChunkCreateRequest(BaseModel):
         le=1000,
         description="Overlap characters between sequential chunks",
     )
+
+    @model_validator(mode="after")
+    def _validate_overlap_lt_max(self) -> "ChunkCreateRequest":
+        if self.overlap_characters >= self.max_characters:
+            raise ValueError("overlap_characters must be strictly less than max_characters")
+        return self
 
 
 class ChunkResponse(BaseModel):

@@ -98,12 +98,15 @@ class EmbeddingProviderFactory:
     @classmethod
     def list_available_providers(cls) -> list[ProviderInfoDTO]:
         """Return the catalog of supported embedding providers and their models."""
+        from backend.core.config import get_settings
+
+        emb_cfg = get_settings().embeddings
         return [
             ProviderInfoDTO(
                 provider="openai",
                 display_name="OpenAI Embeddings",
                 description="High-accuracy cloud dense embeddings with native 1536-dimensional representation.",
-                is_available="openai" in _PROVIDER_REGISTRY,
+                is_available="openai" in _PROVIDER_REGISTRY and bool(emb_cfg.openai_api_key),
                 models=[
                     ProviderModelInfoDTO(
                         model_name="text-embedding-3-large",
@@ -123,7 +126,7 @@ class EmbeddingProviderFactory:
                 provider="cohere",
                 display_name="Cohere Embeddings",
                 description="Enterprise multilingual dense embeddings optimized for cross-language search.",
-                is_available="cohere" in _PROVIDER_REGISTRY,
+                is_available="cohere" in _PROVIDER_REGISTRY and bool(emb_cfg.cohere_api_key),
                 models=[
                     ProviderModelInfoDTO(
                         model_name="embed-multilingual-v3.0",
@@ -142,7 +145,7 @@ class EmbeddingProviderFactory:
                     ProviderModelInfoDTO(
                         model_name="all-MiniLM-L6-v2",
                         dimension=384,
-                        max_input_tokens=512,
+                        max_input_tokens=256,
                         is_default=True,
                     ),
                 ],

@@ -1,3 +1,4 @@
+import hashlib
 import re
 
 from backend.modules.generation.schemas.generation_dto import CitationDTO
@@ -91,6 +92,9 @@ class CitationExtractor:
             document_name=document_name,
             excerpt=excerpt,
             relevance_score=(chunk.normalized_relevance_score if hasattr(chunk, "normalized_relevance_score") and chunk.normalized_relevance_score is not None else chunk.get("normalized_relevance_score", 1.0) if not hasattr(chunk, "normalized_relevance_score") else 1.0),
+            page_numbers=metadata.get("page_numbers"),
+            section_path=metadata.get("section_path"),
+            chunk_index=metadata.get("chunk_index"),
         )
         if seen_markers is not None:
             seen_markers.add(marker)
@@ -133,11 +137,14 @@ class CitationExtractor:
             document_name = metadata.get("document_name") or title or source_name
             doc_version_id = str(chunk.document_version_id) if hasattr(chunk, "document_version_id") and chunk.document_version_id else metadata.get("document_version_id")
 
+            doc_id_str = str(chunk.document_id if hasattr(chunk, "document_id") else chunk.get("document_id", ""))
+            cit_id = hashlib.sha256(f"{doc_id_str}:{excerpt}".encode()).hexdigest()
             citations.append(
                 CitationDTO(
+                    id=cit_id,
                     citation_index=idx,
                     chunk_id=str(chunk.chunk_id if hasattr(chunk, "chunk_id") else chunk.get("chunk_id", "")),
-                    document_id=str(chunk.document_id if hasattr(chunk, "document_id") else chunk.get("document_id", "")),
+                    document_id=doc_id_str,
                     document_version_id=str(doc_version_id) if doc_version_id else None,
                     source_type=source_type,
                     source_url=source_url,
@@ -148,6 +155,9 @@ class CitationExtractor:
                     document_name=document_name,
                     excerpt=excerpt,
                     relevance_score=(chunk.normalized_relevance_score if hasattr(chunk, "normalized_relevance_score") and chunk.normalized_relevance_score is not None else chunk.get("normalized_relevance_score", 1.0) if not hasattr(chunk, "normalized_relevance_score") else 1.0),
+                    page_numbers=metadata.get("page_numbers"),
+                    section_path=metadata.get("section_path"),
+                    chunk_index=metadata.get("chunk_index"),
                 )
             )
 

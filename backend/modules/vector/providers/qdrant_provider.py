@@ -99,7 +99,21 @@ class QdrantVectorDBProvider(BaseVectorDBProvider):
                 else:
                     raise
             if exists:
-                log.debug("Target Qdrant collection already exists; verifying status")
+                log.debug("Target Qdrant collection already exists; verifying dimension")
+                try:
+                    col_info = await self.client.get_collection(
+                        collection_name=config.collection_name
+                    )
+                    vec_params = col_info.config.params.vectors
+                    existing_dim = getattr(vec_params, "size", None)
+                    if existing_dim is not None and int(existing_dim) != int(config.dimension):
+                        raise DimensionMismatchError(
+                            f"Collection '{config.collection_name}' has dimension {existing_dim}, expected {config.dimension}."
+                        )
+                except DimensionMismatchError:
+                    raise
+                except Exception as ver_exc:
+                    log.debug("Skipped live collection dimension check", error=str(ver_exc))
                 self._initialized_collections[config.collection_name] = config.dimension
                 return True
 
@@ -130,13 +144,17 @@ class QdrantVectorDBProvider(BaseVectorDBProvider):
                 vectors_config=qdrant_models.VectorParams(
                     size=config.dimension,
                     distance=distance,
-                    on_disk=config.on_disk_payload,
+                    on_disk=False,
                 ),
+                on_disk_payload=config.on_disk_payload,
+                hnsw_config=qdrant_models.HnswConfigDiff(m=16, ef_construct=100),
                 quantization_config=quantization_config,
             )
             QdrantMetrics.record_collection_creation()
             self._initialized_collections[config.collection_name] = config.dimension
             return True
+        except DimensionMismatchError:
+            raise
         except Exception as exc:
             if "already exists" in str(exc).lower():
                 log.debug("Collection creation race condition: Collection already exists")
@@ -271,21 +289,23 @@ class QdrantVectorDBProvider(BaseVectorDBProvider):
             if value is None:
                 continue
             if key == "document_ids" and isinstance(value, list):
-                if value:
-                    must_conditions.append(
-                        qdrant_models.FieldCondition(
-                            key="document_id",
-                            match=qdrant_models.MatchAny(any=[str(v) for v in value]),
-                        )
+                must_conditions.append(
+                    qdrant_models.FieldCondition(
+                        key="document_id",
+                        match=qdrant_models.MatchAny(any=[str(v) for v in value])
+                        if value
+                        else qdrant_models.MatchValue(value="__never_match_empty_filter__"),
                     )
+                )
             elif key == "source_types" and isinstance(value, list):
-                if value:
-                    must_conditions.append(
-                        qdrant_models.FieldCondition(
-                            key="source_type",
-                            match=qdrant_models.MatchAny(any=[str(v) for v in value]),
-                        )
+                must_conditions.append(
+                    qdrant_models.FieldCondition(
+                        key="source_type",
+                        match=qdrant_models.MatchAny(any=[str(v) for v in value])
+                        if value
+                        else qdrant_models.MatchValue(value="__never_match_empty_filter__"),
                     )
+                )
             elif key == "metadata_eq" and isinstance(value, dict):
                 for mk, mv in value.items():
                     key_str = str(mk)

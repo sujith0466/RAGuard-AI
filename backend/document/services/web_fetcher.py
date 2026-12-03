@@ -225,9 +225,13 @@ class SecureWebFetcher:
 
                     # 4. Handle HTTP Error Statuses (4xx, 5xx)
                     if status_code >= 400:
-                        # Read limited excerpt for diagnostic error detail
-                        error_bytes = await response.aread()
-                        error_snippet = error_bytes[:512].decode("utf-8", errors="replace")
+                        # Stream at most 512 bytes for diagnostic error detail (prevent OOM on huge error bodies)
+                        err_buf = bytearray()
+                        async for err_chunk in response.aiter_bytes(chunk_size=512):
+                            err_buf.extend(err_chunk)
+                            if len(err_buf) >= 512:
+                                break
+                        error_snippet = bytes(err_buf[:512]).decode("utf-8", errors="replace")
                         raise WebFetchException(
                             error_code="FETCH_HTTP_ERROR",
                             message=f"Remote server returned HTTP error status {status_code}.",

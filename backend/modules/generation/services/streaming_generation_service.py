@@ -195,6 +195,7 @@ class StreamingGroundedGenerationService:
 
                 # Flush any remaining buffer after stream finishes
                 if pending_citation_buffer:
+                    citations_delta = []
                     trailing_text = pending_citation_buffer
                     pending_citation_buffer = ""
                     if enable_citations:
@@ -211,7 +212,7 @@ class StreamingGroundedGenerationService:
                         yield StreamingGenerationChunkDTO(
                             chunk_index=chunk_idx,
                             text_delta=trailing_text,
-                            citations_delta=[],
+                            citations_delta=citations_delta,
                             is_final=False,
                             correlation_id=request.correlation_id,
                             wrapper_metadata=None

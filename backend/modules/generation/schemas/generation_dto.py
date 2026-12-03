@@ -43,6 +43,15 @@ class CitationDTO(BaseModel):
         le=1.0,
         description="Relevance of this citation to the cited claim",
     )
+    page_numbers: list[int] | None = Field(
+        default=None, description="1-based page numbers covered by the cited chunk"
+    )
+    section_path: list[str] | None = Field(
+        default=None, description="Hierarchical section heading breadcrumb"
+    )
+    chunk_index: int | None = Field(
+        default=None, description="0-based sequential chunk index within the document version"
+    )
 
 
 class GenerationRequestDTO(BaseModel):

@@ -51,7 +51,7 @@ class CeleryEmbeddingWorker:
         lock_key = f"embedding:job:{job_id}"
 
         try:
-            async with acquire_lock(lock_key, timeout=600, acquire_timeout=5):
+            async with acquire_lock(lock_key, timeout=350, acquire_timeout=5):
                 job = await self.service.process_embedding_batch(
                     job_id=job_id,
                     tenant_id=tenant_id,
@@ -106,11 +106,11 @@ class CeleryEmbeddingWorker:
                 and hasattr(celery_task, "request")
                 and hasattr(celery_task, "retry")
             ):
-                if "Rate limit exceeded" in str(exc):
-                    logger.warning("Rate limit hit, retrying in 60s")
-                    raise celery_task.retry(exc=exc, countdown=60)
                 retries = getattr(celery_task.request, "retries", 0)
                 max_retries = getattr(celery_task, "max_retries", 3)
+                if "Rate limit exceeded" in str(exc) and retries < max_retries:
+                    logger.warning("Rate limit hit, retrying in 60s", retry=retries + 1)
+                    raise celery_task.retry(exc=exc, countdown=60)
 
                 if severity == ErrorSeverity.RECOVERABLE and retries < max_retries:
                     countdown = self.calculate_jittered_backoff(retries)
@@ -125,7 +125,7 @@ class CeleryEmbeddingWorker:
             # Fatal error or retries exhausted: Synchronize terminal failure state
             try:
                 from backend.document.services.failure_service import PipelineFailureSynchronizer
-                job_record = await self.repository.get_job_by_id(job_id)
+                job_record = await self.repository.get_job_by_id_and_tenant(job_id, tenant_id)
                 doc_id = job_record.document_id if job_record else None
                 if doc_id:
                     await PipelineFailureSynchronizer.record_pipeline_failure(

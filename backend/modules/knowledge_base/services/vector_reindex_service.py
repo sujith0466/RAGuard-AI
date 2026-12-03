@@ -48,9 +48,24 @@ class VectorReindexService:
         source_alias = self._get_active_alias(workspace_id)
         staging_collection = f"{source_alias}_staging_{job_id}"
 
-        # Create Qdrant Collection
-        # For simplicity in mock, assume dimension 1536 (OpenAI) or 768 (MiniLM)
-        dim = 1536 if "openai" in request.target_model else 768
+        # Resolve accurate dimension from EmbeddingProviderFactory (respecting 384-dim default)
+        from backend.modules.embedding.providers.local_provider import LOCAL_MODEL_DIMENSIONS
+        from backend.modules.embedding.providers.cohere_provider import COHERE_MODEL_DIMENSIONS
+        from backend.modules.embedding.providers.openai_provider import OPENAI_MODEL_DIMENSIONS
+
+        model_key = request.target_model
+        if model_key in LOCAL_MODEL_DIMENSIONS:
+            dim = LOCAL_MODEL_DIMENSIONS[model_key]
+        elif model_key in OPENAI_MODEL_DIMENSIONS:
+            dim = OPENAI_MODEL_DIMENSIONS[model_key]
+        elif model_key in COHERE_MODEL_DIMENSIONS:
+            dim = COHERE_MODEL_DIMENSIONS[model_key]
+        elif "text-embedding-3-large" in model_key:
+            dim = 3072
+        elif "openai" in model_key or "text-embedding" in model_key:
+            dim = 1536
+        else:
+            dim = 384
 
         try:
             await self.qdrant.create_collection(

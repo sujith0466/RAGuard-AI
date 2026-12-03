@@ -4,7 +4,7 @@ import datetime  # noqa: TC003
 from typing import TYPE_CHECKING, Any
 import uuid  # noqa: TC003
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -19,6 +19,14 @@ class Document(BaseModel):
     """Aggregate root for a logical document within a tenant namespace."""
 
     __tablename__ = "documents"
+    __table_args__ = (
+        Index(
+            "ix_documents_tenant_status_deleted",
+            "tenant_id",
+            "status",
+            "is_deleted",
+        ),
+    )
 
     tenant_id: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
     owner_user_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -33,7 +41,17 @@ class Document(BaseModel):
         String(50), index=True, default=DocumentStatus.PENDING, nullable=False
     )
     latest_version_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
+        UUID(as_uuid=True),
+        ForeignKey(
+            "document_versions.id",
+            ondelete="SET NULL",
+            use_alter=True,
+            name="fk_documents_latest_version_id",
+            deferrable=True,
+            initially="DEFERRED",
+        ),
+        index=True,
+        nullable=True,
     )
     word_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     page_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -52,7 +70,7 @@ class Document(BaseModel):
     source_type: Mapped[str] = mapped_column(
         String(50), default="file_upload", server_default="file_upload", index=True, nullable=False
     )
-    source_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    source_url: Mapped[str | None] = mapped_column(String(2048), index=True, nullable=True)
     canonical_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     final_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     last_fetched_at: Mapped[datetime.datetime | None] = mapped_column(
@@ -66,7 +84,10 @@ class Document(BaseModel):
     )
 
     versions: Mapped[list[DocumentVersion]] = relationship(
-        "DocumentVersion", back_populates="document", cascade="all, delete-orphan"
+        "DocumentVersion",
+        back_populates="document",
+        foreign_keys="[DocumentVersion.document_id]",
+        cascade="all, delete-orphan",
     )
 
     def __repr__(self) -> str:
@@ -77,6 +98,19 @@ class DocumentVersion(BaseModel):
     """Immutable version artifact of a document."""
 
     __tablename__ = "document_versions"
+    __table_args__ = (
+        UniqueConstraint(
+            "document_id",
+            "version_number",
+            name="uq_doc_versions_doc_ver_num",
+        ),
+        Index(
+            "uq_doc_versions_single_active",
+            "document_id",
+            unique=True,
+            postgresql_where=text("is_active_vector = true AND is_deleted = false"),
+        ),
+    )
 
     document_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -97,7 +131,11 @@ class DocumentVersion(BaseModel):
     requires_ocr: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     ocr_languages: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
 
-    document: Mapped[Document] = relationship("Document", back_populates="versions")
+    document: Mapped[Document] = relationship(
+        "Document",
+        back_populates="versions",
+        foreign_keys=[document_id],
+    )
     storage_object: Mapped[StorageObject] = relationship("StorageObject")
 
     def __repr__(self) -> str:

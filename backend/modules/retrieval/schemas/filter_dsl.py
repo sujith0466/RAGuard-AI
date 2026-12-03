@@ -43,7 +43,7 @@ class FilterDSL(BaseModel):
     date_range: DateRangeFilter | None = Field(
         default=None, description="Filter by document creation/update date range."
     )
-    metadata_eq: dict[str, str] | None = Field(
+    metadata_eq: dict[str, str | int | float | bool] | None = Field(
         default=None, description="Exact match key-value filters for custom metadata."
     )
     metadata_contains: dict[str, str] | None = Field(
