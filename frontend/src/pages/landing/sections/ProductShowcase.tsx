@@ -212,24 +212,56 @@ function KBMockup() {
         </div>
 
         {/* Document Preview */}
-        <div className="flex-1 p-6 flex items-center justify-center bg-surface/10 overflow-hidden relative">
-          <div className="absolute inset-x-8 top-8 bottom-8 bg-background border border-border shadow-md rounded flex flex-col">
-            <div className="h-8 border-b border-border/50 flex items-center px-4 justify-between bg-surface/50">
-               <span className="text-xs text-muted-foreground">Page 1 of 42</span>
-               <FileDown className="w-3 h-3 text-muted-foreground" />
+        <div className="flex-1 p-3 sm:p-5 flex items-center justify-center bg-surface/10 overflow-hidden relative">
+          <div className="w-full h-full max-w-xl bg-background border border-border shadow-md rounded-lg flex flex-col overflow-hidden">
+            <div className="h-8 border-b border-border/50 flex items-center px-3 sm:px-4 justify-between bg-surface/50 shrink-0">
+              <span className="text-[11px] font-mono text-muted-foreground">Page 1 of 42 · Verified Index</span>
+              <FileDown className="w-3.5 h-3.5 text-muted-foreground" />
             </div>
-            <div className="p-8 text-sm opacity-60">
-              <div className="w-3/4 h-6 bg-border/40 rounded mb-6" />
-              <div className="space-y-3">
-                <div className="w-full h-3 bg-border/20 rounded" />
-                <div className="w-full h-3 bg-border/20 rounded" />
-                <div className="w-5/6 h-3 bg-border/20 rounded" />
-                <div className="w-full h-3 bg-border/20 rounded" />
+            <div className="p-4 sm:p-5 text-left space-y-3 overflow-y-auto flex-1">
+              <div className="flex items-start justify-between gap-2 border-b border-border/40 pb-2.5">
+                <div>
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-primary font-semibold">
+                    Operations Policy · v3.4
+                  </div>
+                  <h5 className="text-sm sm:text-base font-bold text-foreground leading-snug">
+                    Enterprise Knowledge &amp; Access Handbook
+                  </h5>
+                </div>
+                <span className="shrink-0 text-[10px] font-mono bg-success/10 text-success border border-success/20 px-1.5 py-0.5 rounded">
+                  RBAC Active
+                </span>
               </div>
-              <div className="w-1/2 h-5 bg-border/40 rounded mt-8 mb-4" />
-              <div className="space-y-3">
-                <div className="w-full h-3 bg-border/20 rounded" />
-                <div className="w-4/5 h-3 bg-border/20 rounded" />
+
+              <div className="space-y-1">
+                <h6 className="text-xs font-semibold text-foreground">
+                  1.1 Tenant Isolation &amp; Grounded Retrieval
+                </h6>
+                <p className="text-[11px] sm:text-xs text-muted-foreground leading-relaxed">
+                  All indexed workspace documents are segmented into semantic chunks and scoped by{' '}
+                  <span className="bg-primary/15 text-primary px-1 rounded font-medium">
+                    tenant_id + role ACLs
+                  </span>{' '}
+                  prior to hybrid retrieval, preventing cross-tenant context leakage.
+                </p>
+              </div>
+
+              <div className="rounded-md border border-border/60 overflow-hidden text-[10px] sm:text-[11px]">
+                <div className="grid grid-cols-3 bg-surface/60 px-2.5 py-1.5 font-semibold text-foreground border-b border-border/50">
+                  <span>Control Tier</span>
+                  <span>Verification</span>
+                  <span>SLA Target</span>
+                </div>
+                <div className="grid grid-cols-3 px-2.5 py-1.5 text-muted-foreground border-b border-border/40">
+                  <span className="font-medium text-foreground">Standard RAG</span>
+                  <span>Hybrid + Rerank</span>
+                  <span className="font-mono">99.5%</span>
+                </div>
+                <div className="grid grid-cols-3 px-2.5 py-1.5 text-muted-foreground bg-primary/[0.03]">
+                  <span className="font-medium text-primary">Enterprise Core</span>
+                  <span>Reflection Gate</span>
+                  <span className="font-mono text-primary font-semibold">99.9%</span>
+                </div>
               </div>
             </div>
           </div>
@@ -293,21 +325,93 @@ function AnalyticsMockup() {
 
       <div className="flex-1 grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
         {/* Main Chart */}
-        <div className="md:col-span-2 bg-surface/30 border border-border/50 rounded-xl p-3 sm:p-4 flex flex-col min-h-[140px]">
-          <div className="text-xs sm:text-sm font-medium mb-3 sm:mb-4">Query Volume vs Hallucination Interventions</div>
-          <div className="flex-1 flex items-end justify-between px-1 sm:px-2 pt-4 relative border-b border-l border-border/50">
-            {/* Fake bar chart */}
-            {[40, 55, 30, 70, 60, 85, 90, 75, 50, 65, 80, 95].map((h, i) => (
-              <div key={i} className="w-3 sm:w-5 md:w-8 flex flex-col justify-end items-center group relative">
-                <div className="w-full bg-primary/20 hover:bg-primary/40 rounded-t-sm transition-colors" style={{ height: `${h}%` }}>
-                  <div className="w-full bg-danger hover:bg-danger/80 rounded-t-sm transition-colors" style={{ height: `${Math.max(2, h * 0.05)}%` }} />
-                </div>
-              </div>
-            ))}
+        <div className="md:col-span-2 bg-surface/30 border border-border/50 rounded-xl p-3 sm:p-4 flex flex-col min-h-[175px]">
+          <div className="flex items-center justify-between gap-2 mb-2 sm:mb-3">
+            <div className="text-xs sm:text-sm font-medium">Query Volume vs Hallucination Interventions</div>
+            <span className="text-[10px] font-mono text-muted-foreground shrink-0">30d Trend</span>
           </div>
-          <div className="flex justify-center gap-4 mt-4 text-[10px] text-muted-foreground">
-            <div className="flex items-center"><div className="w-2 h-2 bg-primary/20 mr-1 rounded-sm"/> Safe Queries</div>
-            <div className="flex items-center"><div className="w-2 h-2 bg-danger mr-1 rounded-sm"/> Blocked Hallucinations</div>
+
+          <div className="flex-1 flex items-stretch gap-2 min-h-[110px]">
+            {/* Y-Axis Labels */}
+            <div className="flex flex-col justify-between text-[9px] font-mono text-muted-foreground py-1 shrink-0 text-right w-7">
+              <span>10k</span>
+              <span>5k</span>
+              <span>0</span>
+            </div>
+
+            {/* Lightweight SVG Dual-Series Chart */}
+            <div className="flex-1 flex flex-col">
+              <svg
+                viewBox="0 0 360 120"
+                preserveAspectRatio="none"
+                aria-label="Query Volume vs Hallucination Interventions chart"
+                className="w-full flex-1 overflow-visible"
+              >
+                {/* Horizontal gridlines */}
+                <line x1="0" y1="15" x2="360" y2="15" stroke="currentColor" strokeOpacity="0.1" strokeDasharray="3 3" />
+                <line x1="0" y1="60" x2="360" y2="60" stroke="currentColor" strokeOpacity="0.1" strokeDasharray="3 3" />
+                <line x1="0" y1="105" x2="360" y2="105" stroke="currentColor" strokeOpacity="0.2" />
+
+                {/* Safe Query Volume Area Fill */}
+                <polygon
+                  points="10,72 58,58 106,66 154,44 202,48 250,28 298,34 348,18 348,105 10,105"
+                  fill="hsl(var(--primary))"
+                  fillOpacity="0.12"
+                />
+
+                {/* Safe Query Volume Line */}
+                <polyline
+                  fill="none"
+                  stroke="hsl(var(--primary))"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  points="10,72 58,58 106,66 154,44 202,48 250,28 298,34 348,18"
+                />
+                {[
+                  [10, 72], [58, 58], [106, 66], [154, 44],
+                  [202, 48], [250, 28], [298, 34], [348, 18],
+                ].map(([cx, cy], idx) => (
+                  <circle key={`safe-${idx}`} cx={cx} cy={cy} r="2.8" fill="hsl(var(--background))" stroke="hsl(var(--primary))" strokeWidth="1.8" />
+                ))}
+
+                {/* Blocked Hallucination Interventions Line */}
+                <polyline
+                  fill="none"
+                  stroke="hsl(var(--danger))"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  points="10,92 58,86 106,94 154,82 202,88 250,79 298,84 348,76"
+                />
+                {[
+                  [10, 92], [58, 86], [106, 94], [154, 82],
+                  [202, 88], [250, 79], [298, 84], [348, 76],
+                ].map(([cx, cy], idx) => (
+                  <circle key={`blocked-${idx}`} cx={cx} cy={cy} r="2.5" fill="hsl(var(--background))" stroke="hsl(var(--danger))" strokeWidth="1.6" />
+                ))}
+              </svg>
+
+              {/* X-Axis Ticks */}
+              <div className="flex justify-between text-[9px] font-mono text-muted-foreground pt-1 px-1">
+                <span>D1</span>
+                <span>D7</span>
+                <span>D14</span>
+                <span>D21</span>
+                <span>D30</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap justify-center gap-4 mt-2.5 text-[10px] text-muted-foreground">
+            <div className="flex items-center">
+              <span className="w-2.5 h-0.5 bg-primary mr-1.5 rounded-full inline-block" />
+              Safe Query Volume
+            </div>
+            <div className="flex items-center">
+              <span className="w-2.5 h-0.5 bg-danger mr-1.5 rounded-full inline-block" />
+              Blocked Hallucination Interventions
+            </div>
           </div>
         </div>
 
