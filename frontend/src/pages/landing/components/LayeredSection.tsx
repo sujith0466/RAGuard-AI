@@ -38,6 +38,23 @@ interface LayeredSectionProps {
   children: React.ReactNode
 }
 
+function LayeredEdgeShadow({ targetRef }: { targetRef: React.RefObject<HTMLDivElement | null> }) {
+  const { scrollYProgress } = useScroll({
+    target: targetRef,
+    offset: ['start end', 'start start'],
+  })
+
+  const edgeShadowOpacity = useTransform(scrollYProgress, [0, 0.35, 1], [0.25, 0.85, 1])
+
+  return (
+    <motion.div
+      aria-hidden="true"
+      style={{ opacity: edgeShadowOpacity }}
+      className="pointer-events-none absolute -top-6 inset-x-0 h-6 bg-gradient-to-t from-black/[0.08] dark:from-black/[0.35] to-transparent"
+    />
+  )
+}
+
 const SURFACE_CLASSES: Record<LayeredSectionSurface, string> = {
   transparent: 'bg-transparent',
   background: 'bg-background',
@@ -146,13 +163,6 @@ export function LayeredSection({
     }
   }, [enableLayeredScroll])
 
-  const { scrollYProgress } = useScroll({
-    target: layerRef,
-    offset: ['start end', 'start start'],
-  })
-
-  const edgeShadowOpacity = useTransform(scrollYProgress, [0, 0.35, 1], [0.25, 0.85, 1])
-
   const isOverlayLayer = index > 0
 
   return (
@@ -181,13 +191,7 @@ export function LayeredSection({
         className
       )}
     >
-      {isOverlayLayer && enableLayeredScroll && (
-        <motion.div
-          aria-hidden="true"
-          style={{ opacity: edgeShadowOpacity }}
-          className="pointer-events-none absolute -top-6 inset-x-0 h-6 bg-gradient-to-t from-black/[0.08] dark:from-black/[0.35] to-transparent"
-        />
-      )}
+      {isOverlayLayer && enableLayeredScroll && <LayeredEdgeShadow targetRef={layerRef} />}
       {children}
     </div>
   )

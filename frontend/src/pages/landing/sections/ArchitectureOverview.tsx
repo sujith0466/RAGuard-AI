@@ -176,20 +176,35 @@ const AUTO_CYCLE_INTERVAL = 3200
 export function ArchitectureOverview() {
   const [activeStepIndex, setActiveStepIndex] = useState(0)
   const [isHovering, setIsHovering] = useState(false)
+  const [isInView, setIsInView] = useState(true)
   const [selectedPhase, setSelectedPhase] = useState<string>('all')
   const shouldReduceMotion = useReducedMotion()
   const sectionRef = useRef<HTMLElement>(null)
 
-  // Auto-cycle through pipeline stages when not actively hovering
   useEffect(() => {
-    if (shouldReduceMotion || isHovering) return
+    const el = sectionRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') return
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setIsInView(entry.isIntersecting)
+      },
+      { threshold: 0.05 }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  // Auto-cycle through pipeline stages when visible and not actively hovering
+  useEffect(() => {
+    if (shouldReduceMotion || isHovering || !isInView) return
 
     const timer = setInterval(() => {
       setActiveStepIndex((prev) => (prev + 1) % ARCHITECTURE_STEPS.length)
     }, AUTO_CYCLE_INTERVAL)
 
     return () => clearInterval(timer)
-  }, [shouldReduceMotion, isHovering])
+  }, [shouldReduceMotion, isHovering, isInView])
 
   const handleStepSelect = useCallback((index: number) => {
     setActiveStepIndex(index)
@@ -325,7 +340,7 @@ export function ArchitectureOverview() {
               />
 
               {/* Traveling light particle */}
-              {!shouldReduceMotion && (
+              {!shouldReduceMotion && isInView && (
                 <motion.div
                   className="absolute left-0 right-0 h-16 w-full bg-gradient-to-b from-transparent via-white to-transparent"
                   animate={{
@@ -381,7 +396,7 @@ export function ArchitectureOverview() {
                     )}
 
                     {/* Active pulsing orbital ring */}
-                    {isActive && !shouldReduceMotion && (
+                    {isActive && !shouldReduceMotion && isInView && (
                       <motion.div
                         className="absolute inset-0 rounded-full border border-teal-600"
                         animate={{ scale: [1, 1.8, 2.2], opacity: [0.8, 0.2, 0] }}
@@ -405,7 +420,7 @@ export function ArchitectureOverview() {
                     )}
                   >
                     {/* Flowing energy pulse dot on active connector */}
-                    {isActive && !shouldReduceMotion && (
+                    {isActive && !shouldReduceMotion && isInView && (
                       <motion.div
                         className="w-2 h-2 rounded-full bg-teal-500 shadow-[0_0_8px_#0F766E] absolute top-1/2 -translate-y-1/2"
                         animate={{

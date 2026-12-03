@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { motion, useReducedMotion, AnimatePresence } from 'framer-motion'
 import {
   FileText, Scissors, Binary, Database,
@@ -80,28 +80,44 @@ const TOTAL_DURATION = CYCLE_DURATION * PIPELINE_NODES.length
 export function HeroPipeline({ className }: { className?: string }) {
   const [activeNode, setActiveNode] = useState(0)
   const [hoveredNode, setHoveredNode] = useState<number | null>(null)
+  const [isInView, setIsInView] = useState(true)
+  const containerRef = useRef<HTMLDivElement>(null)
   const shouldReduceMotion = useReducedMotion()
 
   useEffect(() => {
-    if (shouldReduceMotion) return
+    const el = containerRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') return
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setIsInView(entry.isIntersecting)
+      },
+      { threshold: 0.05 }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    if (shouldReduceMotion || !isInView) return
     const interval = setInterval(() => {
       setActiveNode((prev) => (prev + 1) % PIPELINE_NODES.length)
     }, CYCLE_DURATION * 1000)
     return () => clearInterval(interval)
-  }, [shouldReduceMotion])
+  }, [shouldReduceMotion, isInView])
 
   const displayActive = hoveredNode !== null ? hoveredNode : activeNode
   const activeData = PIPELINE_NODES[displayActive]
 
   return (
-    <div className={cn('relative w-full flex flex-col items-center gap-6', className)}>
+    <div ref={containerRef} className={cn('relative w-full flex flex-col items-center gap-6', className)}>
 
       {/* ─── Header label ─── */}
       <motion.div
         initial={{ opacity: 0, y: -10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.6, delay: 0.3 }}
-        className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface border border-border/60 shadow-sm"
+        className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface border border-border/70 shadow-[0_2px_8px_-2px_rgba(15,23,42,0.08),0_1px_2px_rgba(15,23,42,0.04)]"
       >
         <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
         <span className="text-xs font-semibold text-muted-foreground uppercase tracking-widest">
@@ -118,7 +134,7 @@ export function HeroPipeline({ className }: { className?: string }) {
         transition={{ duration: 0.7, delay: 0.5 }}
       >
         {/* Card background */}
-        <div className="relative bg-surface/80 backdrop-blur-xl rounded-2xl border border-border/60 shadow-xl overflow-hidden">
+        <div className="relative bg-surface/85 backdrop-blur-xl rounded-2xl border border-border/75 ring-1 ring-white/40 dark:ring-white/10 shadow-[0_4px_12px_-2px_rgba(15,23,42,0.06),0_18px_38px_-10px_rgba(15,23,42,0.14),0_0_1px_rgba(15,23,42,0.08)] dark:shadow-[0_4px_12px_-2px_rgba(0,0,0,0.35),0_20px_42px_-12px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.05)] overflow-hidden">
           {/* Subtle inner glow matching active node */}
           <motion.div
             className="absolute inset-0 rounded-2xl pointer-events-none"
@@ -138,7 +154,7 @@ export function HeroPipeline({ className }: { className?: string }) {
               transition={{ duration: 0.5, ease: 'easeInOut' }}
             />
             {/* Traveling particle */}
-            {!shouldReduceMotion && (
+            {!shouldReduceMotion && isInView && (
               <motion.div
                 className="absolute top-0 h-full w-8 rounded-full"
                 style={{
@@ -222,7 +238,7 @@ export function HeroPipeline({ className }: { className?: string }) {
                       </motion.div>
                     )}
                     {/* Active pulse ring */}
-                    {isActive && !shouldReduceMotion && (
+                    {isActive && !shouldReduceMotion && isInView && (
                       <motion.div
                         className="absolute inset-0 rounded-lg"
                         style={{ border: `2px solid ${node.color}` }}
@@ -288,7 +304,7 @@ export function HeroPipeline({ className }: { className?: string }) {
         {/* Outer glow effect */}
         <motion.div
           className="absolute inset-0 rounded-2xl -z-10 blur-2xl"
-          animate={{ opacity: [0.15, 0.25, 0.15] }}
+          animate={!shouldReduceMotion && isInView ? { opacity: [0.15, 0.25, 0.15] } : { opacity: 0.18 }}
           transition={{ duration: 4, repeat: Infinity, ease: 'easeInOut' }}
           style={{ background: `radial-gradient(ellipse at center, ${activeData.color}30 0%, transparent 70%)` }}
         />

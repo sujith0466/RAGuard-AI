@@ -4,15 +4,16 @@ import { motion, useReducedMotion } from 'framer-motion'
  * AmbientGradient — very soft, subtle radial gradients for a premium minimal background.
  * Opacities are kept extremely low (2-4%) so they don't distract from hero content.
  */
-export function AmbientGradient() {
+export function AmbientGradient({ paused = false }: { paused?: boolean }) {
   const shouldReduceMotion = useReducedMotion()
+  const freezeAnimation = Boolean(shouldReduceMotion || paused)
 
   return (
     <div className="absolute inset-0 overflow-hidden pointer-events-none z-0">
       {/* Very soft teal glow — top left */}
       <motion.div
         animate={
-          shouldReduceMotion
+          freezeAnimation
             ? { opacity: 0.03 }
             : {
                 opacity: [0.02, 0.04, 0.02],
@@ -29,7 +30,7 @@ export function AmbientGradient() {
       {/* Very soft blue/indigo glow — bottom right */}
       <motion.div
         animate={
-          shouldReduceMotion
+          freezeAnimation
             ? { opacity: 0.02 }
             : {
                 opacity: [0.015, 0.035, 0.015],

@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import { useRef, useState } from 'react'
+import { motion, AnimatePresence, useScroll, useTransform, useReducedMotion } from 'framer-motion'
 import { LayoutDashboard, MessageSquare, Database, LineChart, CheckCircle2, ChevronRight, FileText, Search, ShieldAlert, Cpu, Activity, Clock, ShieldCheck, Folder, FolderOpen, MoreVertical, FileDown } from 'lucide-react'
 import { SectionHeading } from '@/components/landing/SectionHeading'
 import { FadeUp } from '@/components/motion/FadeUp'
@@ -44,7 +44,7 @@ function DashboardMockup() {
             { label: 'Avg Pipeline Latency', val: '1.2s', trend: '-200ms', icon: Clock, color: 'text-amber-500' },
             { label: 'Grounding Accuracy', val: '99.8%', trend: '+0.2%', icon: ShieldCheck, color: 'text-success' },
           ].map((kpi, i) => (
-            <div key={i} className="p-4 rounded-xl border border-border/40 bg-background shadow-sm">
+            <div key={i} className="p-4 rounded-xl border border-border/50 bg-background shadow-[0_1px_3px_rgba(15,23,42,0.05),0_4px_10px_-4px_rgba(15,23,42,0.06)]">
               <div className="flex justify-between items-start mb-2">
                 <kpi.icon className={`w-5 h-5 ${kpi.color} opacity-80`} />
                 <span className="text-[10px] font-bold text-success bg-success/10 px-1.5 py-0.5 rounded">{kpi.trend}</span>
@@ -56,7 +56,7 @@ function DashboardMockup() {
         </div>
 
         {/* Processing Queue */}
-        <div className="flex-1 rounded-xl border border-border/40 bg-background overflow-hidden flex flex-col">
+        <div className="flex-1 rounded-xl border border-border/50 bg-background shadow-[0_1px_3px_rgba(15,23,42,0.04)] overflow-hidden flex flex-col">
           <div className="px-4 py-3 border-b border-border/40 text-sm font-medium flex justify-between">
             <span>Live Ingestion Queue</span>
             <span className="text-xs text-muted-foreground">3 items processing</span>
@@ -331,6 +331,13 @@ function AnalyticsMockup() {
 
 export function ProductShowcase() {
   const [activeTab, setActiveTab] = useState(TABS[0].id)
+  const windowRef = useRef<HTMLDivElement>(null)
+  const shouldReduceMotion = useReducedMotion()
+  const { scrollYProgress } = useScroll({
+    target: windowRef,
+    offset: ['start end', 'end start'],
+  })
+  const windowY = useTransform(scrollYProgress, [0, 1], [18, -14])
 
   return (
     <section className="py-20 lg:py-24 overflow-hidden relative">
@@ -375,11 +382,13 @@ export function ProductShowcase() {
         </FadeUp>
 
         {/* Mockup Container */}
-        <FadeUp delay={0.2} duration={0.8}>
-          <div className="relative mx-auto max-w-5xl rounded-xl md:rounded-2xl border border-white/20 bg-gradient-to-br from-surface/80 to-surface-elevated/80 backdrop-blur-xl shadow-[0_0_50px_-12px_hsl(var(--primary)/0.25)] overflow-hidden aspect-[16/10] md:aspect-[16/9] ring-1 ring-white/10 group">
+        <div ref={windowRef}>
+          <FadeUp delay={0.2} duration={0.8}>
+            <motion.div style={{ y: shouldReduceMotion ? 0 : windowY }}>
+              <div className="relative mx-auto max-w-5xl rounded-xl md:rounded-2xl border border-border/80 dark:border-white/15 bg-gradient-to-br from-surface/90 to-surface-elevated/90 backdrop-blur-xl shadow-[0_2px_6px_-1px_rgba(15,23,42,0.06),0_20px_44px_-12px_rgba(15,23,42,0.16),0_36px_72px_-20px_hsl(var(--primary)/0.16)] dark:shadow-[0_2px_8px_-1px_rgba(0,0,0,0.45),0_24px_48px_-12px_rgba(0,0,0,0.65),0_0_48px_-14px_hsl(var(--primary)/0.22)] overflow-hidden aspect-[16/10] md:aspect-[16/9] ring-1 ring-black/[0.04] dark:ring-white/10 group">
 
             {/* Mac window header - Enhanced */}
-            <div className="absolute top-0 w-full h-11 border-b border-border/60 bg-gradient-to-b from-surface/90 to-surface/50 flex items-center px-4 space-x-3 z-30 shadow-sm backdrop-blur-md">
+            <div className="absolute top-0 w-full h-11 border-b border-border/60 bg-gradient-to-b from-surface/95 to-surface/65 flex items-center px-4 space-x-3 z-30 shadow-[inset_0_1px_0_rgba(255,255,255,0.6),0_1px_3px_rgba(15,23,42,0.05)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_1px_3px_rgba(0,0,0,0.25)] backdrop-blur-md">
               <div className="flex space-x-2">
                 <div className="w-3 h-3 rounded-full bg-[#FF5F56] border border-[#E0443E] shadow-inner" />
                 <div className="w-3 h-3 rounded-full bg-[#FFBD2E] border border-[#DEA123] shadow-inner" />
@@ -390,7 +399,7 @@ export function ProductShowcase() {
               </div>
             </div>
 
-            <div className="pt-11 w-full h-full relative bg-background/95">
+            <div className="pt-11 w-full h-full relative bg-background/95 shadow-[inset_0_1px_4px_rgba(15,23,42,0.04)] dark:shadow-[inset_0_1px_6px_rgba(0,0,0,0.3)]">
               <AnimatePresence mode="wait">
                 <motion.div
                   key={activeTab}
@@ -408,10 +417,12 @@ export function ProductShowcase() {
               </AnimatePresence>
             </div>
 
-            {/* Subtle gloss overlay */}
-            <div className="absolute inset-0 bg-gradient-to-tr from-transparent via-white/[0.02] to-transparent pointer-events-none" />
-          </div>
-        </FadeUp>
+                {/* Subtle gloss overlay */}
+                <div className="absolute inset-0 bg-gradient-to-tr from-transparent via-white/[0.02] to-transparent pointer-events-none" />
+              </div>
+            </motion.div>
+          </FadeUp>
+        </div>
       </div>
     </section>
   )

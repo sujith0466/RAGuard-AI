@@ -92,7 +92,7 @@ export function HeroSection() {
           >
             {/* Pill badge */}
             <motion.div variants={shouldReduceMotion ? reducedItemVariants : itemVariants}>
-              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-primary/30 bg-primary/5 text-xs font-semibold text-primary shadow-sm">
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-primary/30 bg-primary/5 text-xs font-semibold text-primary shadow-[0_1px_2px_rgba(15,23,42,0.05),0_4px_12px_-2px_hsl(var(--primary)/0.12)]">
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>Trusted AI Infrastructure for Enterprise RAG</span>
               </div>

@@ -85,7 +85,7 @@ function BlueprintDetails({ layerId }: { layerId: string }) {
   return null
 }
 
-export function ArchitecturalPipeline() {
+export function ArchitecturalPipeline({ paused = false }: { paused?: boolean }) {
   const mouseX = useMotionValue(0)
   const mouseY = useMotionValue(0)
 
@@ -99,6 +99,7 @@ export function ArchitecturalPipeline() {
   const parallaxY = useTransform(springX, [-1, 1], [-3, 3])
 
   useEffect(() => {
+    if (paused) return
     const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
 
     const handleMouseMove = (e: MouseEvent) => {
@@ -112,9 +113,9 @@ export function ArchitecturalPipeline() {
       mouseY.set(y)
     }
 
-    window.addEventListener('mousemove', handleMouseMove)
+    window.addEventListener('mousemove', handleMouseMove, { passive: true })
     return () => window.removeEventListener('mousemove', handleMouseMove)
-  }, [mouseX, mouseY])
+  }, [mouseX, mouseY, paused])
 
   // Scroll Storytelling (Section-aware progress)
   const { scrollYProgress } = useScroll()
