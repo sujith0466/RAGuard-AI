@@ -241,24 +241,26 @@ async def test_sec03_vector_read_routes_enforce_auth_role_and_membership(path_tp
         assert (await client.get(path)).status_code == 403
 
     # 3. Malformed tenant_id -> 403
-    bad_user = _make_user(Role.VIEWER, "bad-tenant")
+    bad_user = _make_user(Role.MEMBER, "bad-tenant")
     app.dependency_overrides[get_current_user] = lambda: bad_user
     app.dependency_overrides[get_optional_user] = lambda: bad_user
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         assert (await client.get(path)).status_code == 403
 
     # 4. Revoked / non-member -> 403
-    revoked_user = _make_user(Role.VIEWER, str(ws_id))
+    revoked_user = _make_user(Role.MEMBER, str(ws_id))
     app.dependency_overrides[get_current_user] = lambda: revoked_user
     app.dependency_overrides[get_optional_user] = lambda: revoked_user
     with patch("backend.repositories.workspace_member.WorkspaceMemberRepository.get_membership", new_callable=AsyncMock, return_value=None):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             assert (await client.get(path)).status_code == 403
 
-    # 5. Active VIEWER member -> 200
-    viewer_user = _make_user(Role.VIEWER, str(ws_id))
-    app.dependency_overrides[get_current_user] = lambda: viewer_user
-    app.dependency_overrides[get_optional_user] = lambda: viewer_user
-    with patch("backend.repositories.workspace_member.WorkspaceMemberRepository.get_membership", new_callable=AsyncMock, return_value=_active_member(ws_id, viewer_user.id, "VIEWER")):
+    # 5. Active MEMBER -> 200 (and VIEWER is rejected)
+    with pytest.raises(ValueError):
+        Role.from_str("viewer")
+    member_user = _make_user(Role.MEMBER, str(ws_id))
+    app.dependency_overrides[get_current_user] = lambda: member_user
+    app.dependency_overrides[get_optional_user] = lambda: member_user
+    with patch("backend.repositories.workspace_member.WorkspaceMemberRepository.get_membership", new_callable=AsyncMock, return_value=_active_member(ws_id, member_user.id, "MEMBER")):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             assert (await client.get(path)).status_code == 200

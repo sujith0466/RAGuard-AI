@@ -16,7 +16,6 @@ class Role(StrEnum):
     MEMBER = "member"
     ENGINEER = "engineer"
     ANALYST = "analyst"
-    VIEWER = "viewer"
 
     # Platform Roles
     PLATFORM_ADMIN = "platform_admin"
@@ -25,21 +24,22 @@ class Role(StrEnum):
 
     @classmethod
     def from_str(cls, value: str | None) -> "Role":
-        """Safely parse string into Role enum with fallback to VIEWER."""
-        if not value:
-            return cls.VIEWER
+        """Strictly parse string into canonical Role enum (fail closed on unknown/obsolete roles)."""
+        if not value or not isinstance(value, str):
+            raise ValueError("Role value is required.")
+        normalized = value.strip().lower()
         try:
-            return cls(value.lower())
-        except ValueError:
-            return cls.VIEWER
+            return cls(normalized)
+        except ValueError as exc:
+            raise ValueError(f"Unsupported or deprecated role: '{value}'.") from exc
 
     @classmethod
     def is_workspace_role(cls, role: "Role | str | None") -> bool:
-        """Check if role is one of the valid workspace membership roles (OWNER, ADMIN, MEMBER, VIEWER)."""
+        """Check if role is one of the canonical workspace membership roles (OWNER, ADMIN, MEMBER)."""
         if not role:
             return False
         val = role.value if isinstance(role, cls) else str(role).strip().lower()
-        return val in (cls.OWNER.value, cls.ADMIN.value, cls.MEMBER.value, cls.VIEWER.value)
+        return val in (cls.OWNER.value, cls.ADMIN.value, cls.MEMBER.value)
 
     def to_workspace_role(self) -> Any:
         """Convert RBAC role to uppercase WorkspaceRole enum. Raises ValueError if not a workspace role."""
@@ -59,5 +59,4 @@ WORKSPACE_ROLES: tuple[Role, ...] = (
     Role.OWNER,
     Role.ADMIN,
     Role.MEMBER,
-    Role.VIEWER,
 )

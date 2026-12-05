@@ -55,7 +55,12 @@ from backend.api.v1.schemas.workspace_settings import (
     WorkspaceSettingsResponse,
 )
 from backend.core.auth.context import UserContext
-from backend.core.dependencies.auth import get_current_user, require_role
+from backend.core.dependencies.auth import (
+    get_current_user,
+    require_platform_admin,
+    require_role,
+    verify_platform_admin_db,
+)
 from backend.core.dependencies.rate_limit import RateLimit
 from backend.core.dependencies.database import (
     get_db,
@@ -70,6 +75,7 @@ from backend.core.dependencies.database import (
 )
 from backend.core.permissions.rbac import Role
 from backend.models.entities.workspace import WorkspaceStatus
+from backend.models.entities.workspace_member import MemberStatus
 from backend.repositories.workspace import WorkspaceRepository
 from backend.repositories.workspace_member import WorkspaceMemberRepository
 from backend.services.workspace.join_code_service import JoinCodeService
@@ -108,6 +114,24 @@ router = APIRouter(prefix="/workspaces", tags=["Workspaces"])
 logger = structlog.get_logger(__name__)
 
 
+async def _resolve_verified_platform_admin(
+    session: AsyncSession,
+    current_user: UserContext,
+) -> bool:
+    """Return True only when caller is a non-simulated, DB-verified PLATFORM_ADMIN."""
+    try:
+        user_role = Role.from_str(str(current_user.role))
+    except ValueError:
+        return False
+    if user_role != Role.PLATFORM_ADMIN or getattr(current_user, "demo_simulated", False):
+        return False
+    try:
+        await verify_platform_admin_db(session, current_user)
+        return True
+    except Exception:
+        return False
+
+
 @router.post(
     "",
     response_model=WorkspaceResponse,
@@ -142,6 +166,8 @@ async def create_workspace(
         )
 
     try:
+        from backend.database.rls import apply_rls_context
+        await apply_rls_context(session, user_id=str(current_user.id), bypass=True)
         workspace = await provisioning_service.create_workspace(
             session=session,
             name=request.name,
@@ -200,6 +226,9 @@ async def lookup_workspace(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Tenant ID (UUID) cannot be used for public workspace lookup. Use the public Workspace ID or slug.",
         )
+
+    from backend.database.rls import apply_rls_context
+    await apply_rls_context(workspace_repo.session, bypass=True)
 
     # 1. Try public Workspace ID (uppercase)
     workspace = await workspace_repo.get_by_public_id(clean_identifier.upper())
@@ -483,12 +512,18 @@ async def get_workspace(
 ) -> WorkspaceResponse:
     """Retrieve workspace details by ID."""
     try:
-        member = await management_service.workspace_member_repo.get_membership(workspace_id, current_user.id)
-        if not member and current_user.role != Role.ADMIN:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Workspace not found or access denied.",
-            )
+        member = await management_service.workspace_member_repo.get_membership(
+            workspace_id, current_user.id, include_suspended=False
+        )
+        is_active_member = bool(member and member.status == MemberStatus.ACTIVE.value)
+        if not is_active_member:
+            if current_user.role == Role.PLATFORM_ADMIN:
+                await verify_platform_admin_db(session, current_user)
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Workspace not found or access denied.",
+                )
 
         workspace = await management_service.workspace_repo.get_by_id(workspace_id)
         if not workspace:
@@ -554,7 +589,7 @@ async def update_workspace(
 
     try:
         user_role = Role.from_str(str(current_user.role))
-        is_platform_admin = user_role == Role.PLATFORM_ADMIN
+        is_platform_admin = await _resolve_verified_platform_admin(session, current_user)
         workspace = await management_service.update_workspace(
             session=session,
             workspace_id=workspace_id,
@@ -727,7 +762,7 @@ async def restore_workspace(
 async def suspend_workspace(
     workspace_id: uuid.UUID,
     request: SuspendWorkspaceRequest,
-    current_user: UserContext = Depends(require_role(Role.ADMIN)),
+    current_user: UserContext = Depends(require_platform_admin()),
     session: AsyncSession = Depends(get_db),
     management_service: WorkspaceManagementService = Depends(get_workspace_management_service),
 ) -> WorkspaceResponse:
@@ -742,6 +777,7 @@ async def suspend_workspace(
             confirmation_name=request.confirmation_name,
             reason_code=request.reason_code.value,
             reason_text=request.reason_text,
+            is_platform_admin=True,
         )
 
         return WorkspaceResponse(
@@ -784,7 +820,7 @@ async def suspend_workspace(
 async def unsuspend_workspace(
     workspace_id: uuid.UUID,
     request: UnsuspendWorkspaceRequest,
-    current_user: UserContext = Depends(require_role(Role.ADMIN)),
+    current_user: UserContext = Depends(require_platform_admin()),
     session: AsyncSession = Depends(get_db),
     management_service: WorkspaceManagementService = Depends(get_workspace_management_service),
 ) -> WorkspaceResponse:
@@ -797,6 +833,7 @@ async def unsuspend_workspace(
             admin_email=current_user.email,
             expected_updated_at=request.expected_updated_at,
             reason_text=request.reason_text,
+            is_platform_admin=True,
         )
 
         return WorkspaceResponse(
@@ -845,7 +882,7 @@ async def soft_delete_workspace(
 ) -> WorkspaceResponse:
     """Soft delete workspace with 30-day retention grace period."""
     try:
-        is_platform_admin = current_user.role == Role.PLATFORM_ADMIN
+        is_platform_admin = await _resolve_verified_platform_admin(session, current_user)
         workspace = await management_service.soft_delete_workspace(
             session=session,
             workspace_id=workspace_id,
@@ -908,7 +945,7 @@ async def restore_deleted_workspace(
 ) -> WorkspaceResponse:
     """Restore a soft-deleted workspace to ACTIVE state within the 30-day grace window."""
     try:
-        is_platform_admin = current_user.role == Role.PLATFORM_ADMIN
+        is_platform_admin = await _resolve_verified_platform_admin(session, current_user)
         workspace = await management_service.restore_deleted_workspace(
             session=session,
             workspace_id=workspace_id,
@@ -959,7 +996,7 @@ async def restore_deleted_workspace(
 async def hard_delete_workspace(
     workspace_id: uuid.UUID,
     request: HardDeleteWorkspaceRequest,
-    current_user: UserContext = Depends(require_role(Role.PLATFORM_ADMIN)),
+    current_user: UserContext = Depends(require_platform_admin()),
     session: AsyncSession = Depends(get_db),
     management_service: WorkspaceManagementService = Depends(get_workspace_management_service),
 ) -> dict[str, Any]:
@@ -1007,7 +1044,7 @@ async def get_workspace_settings(
     """Retrieve full validated workspace settings document."""
     try:
         user_role = Role.from_str(str(current_user.role))
-        is_platform_admin = user_role == Role.PLATFORM_ADMIN
+        is_platform_admin = await _resolve_verified_platform_admin(session, current_user)
         settings = await settings_service.get_settings(
             session=session,
             workspace_id=workspace_id,
@@ -1049,13 +1086,13 @@ async def patch_workspace_settings(
     settings_service: WorkspaceSettingsService = Depends(get_workspace_settings_service),
 ) -> WorkspaceSettingsResponse:
     user_role = Role.from_str(str(current_user.role))
-    if current_user.demo_simulated and user_role not in (Role.ADMIN, Role.PLATFORM_ADMIN, Role.OWNER):
+    if current_user.demo_simulated and user_role not in (Role.ADMIN, Role.OWNER):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only workspace OWNER or ADMIN can modify settings.",
         )
     try:
-        is_platform_admin = user_role == Role.PLATFORM_ADMIN
+        is_platform_admin = await _resolve_verified_platform_admin(session, current_user)
         settings = await settings_service.patch_settings(
             session=session,
             workspace_id=workspace_id,
@@ -1107,13 +1144,13 @@ async def reset_workspace_settings(
     settings_service: WorkspaceSettingsService = Depends(get_workspace_settings_service),
 ) -> WorkspaceSettingsResponse:
     user_role = Role.from_str(str(current_user.role))
-    if current_user.demo_simulated and user_role not in (Role.ADMIN, Role.PLATFORM_ADMIN, Role.OWNER):
+    if current_user.demo_simulated and user_role not in (Role.ADMIN, Role.OWNER):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only workspace OWNER or ADMIN can modify settings.",
         )
     try:
-        is_platform_admin = user_role == Role.PLATFORM_ADMIN
+        is_platform_admin = await _resolve_verified_platform_admin(session, current_user)
         settings = await settings_service.reset_settings(
             session=session,
             workspace_id=workspace_id,
@@ -1166,7 +1203,7 @@ async def export_workspace_settings(
     """Export complete workspace configuration with metadata."""
     try:
         user_role = Role.from_str(str(current_user.role))
-        is_platform_admin = user_role == Role.PLATFORM_ADMIN
+        is_platform_admin = await _resolve_verified_platform_admin(session, current_user)
         settings = await settings_service.get_settings(
             session=session,
             workspace_id=workspace_id,
@@ -1208,13 +1245,13 @@ async def import_workspace_settings(
     settings_service: WorkspaceSettingsService = Depends(get_workspace_settings_service),
 ) -> dict[str, Any]:
     user_role = Role.from_str(str(current_user.role))
-    if current_user.demo_simulated and user_role not in (Role.ADMIN, Role.PLATFORM_ADMIN, Role.OWNER):
+    if current_user.demo_simulated and user_role not in (Role.ADMIN, Role.OWNER):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only workspace OWNER or ADMIN can import settings.",
         )
     try:
-        is_platform_admin = user_role == Role.PLATFORM_ADMIN
+        is_platform_admin = await _resolve_verified_platform_admin(session, current_user)
         result = await settings_service.import_settings(
             session=session,
             workspace_id=workspace_id,
@@ -1258,7 +1295,7 @@ async def get_workspace_settings_history(
     """Retrieve version history snapshots for workspace settings."""
     try:
         user_role = Role.from_str(str(current_user.role))
-        is_platform_admin = user_role == Role.PLATFORM_ADMIN
+        is_platform_admin = await _resolve_verified_platform_admin(session, current_user)
         history = await settings_service.get_history(
             workspace_id=workspace_id,
             user_id=current_user.id,
@@ -1310,7 +1347,7 @@ async def get_workspace_branding(
     """Fetch resolved branding configuration with compiled CSS variables and Tailwind tokens."""
     try:
         user_role = Role.from_str(str(current_user.role))
-        is_platform_admin = user_role == Role.PLATFORM_ADMIN
+        is_platform_admin = await _resolve_verified_platform_admin(session, current_user)
         branding_data = await settings_service.get_resolved_branding(
             session=session,
             workspace_id=workspace_id,
@@ -1347,7 +1384,7 @@ async def stage_branding_preview(
     """Stage draft branding configuration in Redis without affecting production."""
     try:
         user_role = Role.from_str(str(current_user.role))
-        is_platform_admin = user_role == Role.PLATFORM_ADMIN
+        is_platform_admin = await _resolve_verified_platform_admin(session, current_user)
         preview_data = await settings_service.stage_branding_preview(
             workspace_id=workspace_id,
             user_id=current_user.id,
@@ -1386,7 +1423,7 @@ async def publish_branding(
     """Publish and commit branding configuration, invalidating CDN/browser cache."""
     try:
         user_role = Role.from_str(str(current_user.role))
-        is_platform_admin = user_role == Role.PLATFORM_ADMIN
+        is_platform_admin = await _resolve_verified_platform_admin(session, current_user)
         await settings_service.publish_branding(
             session=session,
             workspace_id=workspace_id,
@@ -1437,7 +1474,7 @@ async def rollback_branding(
     """Rollback workspace branding to a specific historical snapshot."""
     try:
         user_role = Role.from_str(str(current_user.role))
-        is_platform_admin = user_role == Role.PLATFORM_ADMIN
+        is_platform_admin = await _resolve_verified_platform_admin(session, current_user)
         await settings_service.rollback_branding(
             session=session,
             workspace_id=workspace_id,
@@ -1488,7 +1525,7 @@ async def diff_workspace_branding(
     """Compare branding properties across two historical snapshots."""
     try:
         user_role = Role.from_str(str(current_user.role))
-        is_platform_admin = user_role == Role.PLATFORM_ADMIN
+        is_platform_admin = await _resolve_verified_platform_admin(session, current_user)
         diff_data = await settings_service.diff_branding(
             workspace_id=workspace_id,
             user_id=current_user.id,
@@ -1533,13 +1570,13 @@ async def get_join_code_settings(
             detail="Email verification required to access join code settings.",
         )
     user_role = Role.from_str(str(current_user.role))
-    if current_user.demo_simulated and user_role not in (Role.ADMIN, Role.PLATFORM_ADMIN, Role.OWNER):
+    if current_user.demo_simulated and user_role not in (Role.ADMIN, Role.OWNER):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only workspace OWNER or ADMIN can manage join code settings.",
         )
     try:
-        is_platform_admin = user_role == Role.PLATFORM_ADMIN
+        is_platform_admin = await _resolve_verified_platform_admin(session, current_user)
         return await join_code_service.get_join_code_settings(
             session=session,
             workspace_id=workspace_id,
@@ -1562,7 +1599,7 @@ async def get_join_code_settings(
     "/{workspace_id}/join-code/access",
     response_model=WorkspaceJoinAccessResponse,
     status_code=status.HTTP_200_OK,
-    summary="Get workspace join code access for authenticated members (Owner/Admin/Member/Viewer)",
+    summary="Get workspace join code access for authenticated members (Owner/Admin/Member)",
 )
 async def get_join_code_access(
     workspace_id: uuid.UUID,
@@ -1578,7 +1615,7 @@ async def get_join_code_access(
         )
     try:
         user_role = Role.from_str(str(current_user.role))
-        is_platform_admin = user_role in (Role.PLATFORM_ADMIN,)
+        is_platform_admin = await _resolve_verified_platform_admin(session, current_user)
         return await join_code_service.get_join_access(
             session=session,
             workspace_id=workspace_id,
@@ -1617,13 +1654,13 @@ async def patch_join_code_settings(
             detail="Email verification required to update join code settings.",
         )
     user_role = Role.from_str(str(current_user.role))
-    if current_user.demo_simulated and user_role not in (Role.ADMIN, Role.PLATFORM_ADMIN, Role.OWNER):
+    if current_user.demo_simulated and user_role not in (Role.ADMIN, Role.OWNER):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only workspace OWNER or ADMIN can manage join code settings.",
         )
     try:
-        is_platform_admin = user_role == Role.PLATFORM_ADMIN
+        is_platform_admin = await _resolve_verified_platform_admin(session, current_user)
         return await join_code_service.patch_join_code_settings(
             session=session,
             workspace_id=workspace_id,
@@ -1654,7 +1691,7 @@ async def patch_join_code_settings(
 async def generate_join_code(
     workspace_id: uuid.UUID,
     expires_in_days: int = Query(30, ge=0, le=365, description="Expiration in days (0 for no expiration)"),
-    default_role: str = Query("MEMBER", description="Default role ('MEMBER' or 'VIEWER')"),
+    default_role: str = Query("MEMBER", description="Default role ('MEMBER')"),
     require_approval: bool = Query(False, description="Require admin approval for entrants"),
     max_uses: int | None = Query(None, ge=1, le=10000, description="Optional maximum allowable uses"),
     current_user: UserContext = Depends(get_current_user),
@@ -1668,13 +1705,13 @@ async def generate_join_code(
             detail="Email verification required to generate join code.",
         )
     user_role = Role.from_str(str(current_user.role))
-    if current_user.demo_simulated and user_role not in (Role.ADMIN, Role.PLATFORM_ADMIN, Role.OWNER):
+    if current_user.demo_simulated and user_role not in (Role.ADMIN, Role.OWNER):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only workspace OWNER or ADMIN can manage join code settings.",
         )
     try:
-        is_platform_admin = user_role == Role.PLATFORM_ADMIN
+        is_platform_admin = await _resolve_verified_platform_admin(session, current_user)
         return await join_code_service.generate_new_join_code(
             session=session,
             workspace_id=workspace_id,
@@ -1721,13 +1758,13 @@ async def regenerate_join_code(
             detail="Email verification required to regenerate join code.",
         )
     user_role = Role.from_str(str(current_user.role))
-    if current_user.demo_simulated and user_role not in (Role.ADMIN, Role.PLATFORM_ADMIN, Role.OWNER):
+    if current_user.demo_simulated and user_role not in (Role.ADMIN, Role.OWNER):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only workspace OWNER or ADMIN can manage join code settings.",
         )
     try:
-        is_platform_admin = user_role == Role.PLATFORM_ADMIN
+        is_platform_admin = await _resolve_verified_platform_admin(session, current_user)
         return await join_code_service.generate_new_join_code(
             session=session,
             workspace_id=workspace_id,

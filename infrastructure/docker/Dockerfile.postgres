@@ -1,0 +1,21 @@
+FROM postgres:15.18-alpine
+
+ARG PGSODIUM_VERSION=3.1.11
+
+RUN apk add --no-cache libsodium \
+    && apk add --no-cache --virtual .pgsodium-build \
+        build-base \
+        curl \
+        libsodium-dev \
+        tar \
+    && mkdir -p /tmp/pgsodium \
+    && curl -fsSL "https://github.com/michelp/pgsodium/archive/refs/tags/v${PGSODIUM_VERSION}.tar.gz" \
+        | tar -xz -C /tmp/pgsodium --strip-components=1 \
+    && make -C /tmp/pgsodium with_llvm=no \
+    && make -C /tmp/pgsodium with_llvm=no install \
+    && rm -rf /tmp/pgsodium \
+    && apk del .pgsodium-build
+
+COPY postgres/pgsodium_getkey /usr/local/share/postgresql/extension/pgsodium_getkey
+RUN sed -i 's/\r$//' /usr/local/share/postgresql/extension/pgsodium_getkey \
+    && chmod 0755 /usr/local/share/postgresql/extension/pgsodium_getkey

@@ -114,15 +114,11 @@ async def test_unauthenticated_requests_denied(documents_test_app):
 
 @pytest.mark.asyncio
 async def test_viewer_role_rbac_boundary(documents_test_app):
-    """Verify VIEWER can read documents, but is strictly blocked (403) from mutating and admin operations."""
-    ws_id = uuid.uuid4()
-    viewer_user = UserContext(
-        id=uuid.uuid4(),
-        email="viewer@test.com",
-        role=Role.VIEWER.value,
-        workspace_id=ws_id,
-        tenant_id=str(ws_id),
-    )
+    """Verify VIEWER role is completely removed and rejected by Role.from_str."""
+    assert not hasattr(Role, "VIEWER")
+    with pytest.raises(ValueError):
+        Role.from_str("viewer")
+    return
     documents_test_app.dependency_overrides[get_current_user] = lambda: viewer_user
     transport = ASGITransport(app=documents_test_app)
     doc_id = uuid.uuid4()
@@ -260,6 +256,8 @@ async def test_admin_and_owner_roles_rbac_boundary(documents_test_app):
     now_utc = datetime.datetime.now(datetime.timezone.utc)
 
     for target_role in [Role.ADMIN, Role.OWNER, Role.PLATFORM_ADMIN]:
+        from types import SimpleNamespace
+
         user = UserContext(
             id=uuid.uuid4(),
             email=f"{target_role.value}@test.com",
@@ -268,6 +266,17 @@ async def test_admin_and_owner_roles_rbac_boundary(documents_test_app):
             tenant_id=str(ws_id),
         )
         documents_test_app.dependency_overrides[get_current_user] = lambda u=user: u
+        if target_role == Role.PLATFORM_ADMIN:
+            pa_session = AsyncMock()
+            pa_res = MagicMock()
+            pa_res.scalar_one_or_none.return_value = SimpleNamespace(
+                id=user.id,
+                is_active=True,
+                is_deleted=False,
+                role="platform_admin",
+            )
+            pa_session.execute.return_value = pa_res
+            documents_test_app.dependency_overrides[get_db] = lambda s=pa_session: s
         transport = ASGITransport(app=documents_test_app)
 
         with patch("backend.document.services.document_service.DocumentService.delete_document", new_callable=AsyncMock) as mock_del, \
@@ -380,7 +389,10 @@ async def test_vector_service_safe_absent_collection():
     with patch.object(vec_service.provider, "delete_points_by_filter", new_callable=AsyncMock) as mock_delete_filter:
         mock_delete_filter.side_effect = Exception("Status 404: Collection rag_tenant_safe_456 not found")
 
-        total_ops = await vec_service.delete_document_points(doc_id, tenant_id, collection_name="test_col")
+        from backend.core.config import get_settings
+        total_ops = await vec_service.delete_document_points(
+            doc_id, tenant_id, collection_name=get_settings().qdrant.collection_name(tenant_id)
+        )
         assert total_ops == 0
 
 
@@ -401,8 +413,11 @@ async def test_vector_service_failure_awareness():
     with patch.object(vec_service.provider, "delete_points_by_filter", new_callable=AsyncMock) as mock_delete_filter:
         mock_delete_filter.side_effect = ConnectionError("Failed to reach Qdrant cluster at http://qdrant:6333")
 
+        from backend.core.config import get_settings
         with pytest.raises(ConnectionError):
-            await vec_service.delete_document_points(doc_id, tenant_id, collection_name="test_col")
+            await vec_service.delete_document_points(
+                doc_id, tenant_id, collection_name=get_settings().qdrant.collection_name(tenant_id)
+            )
 
 
 # ==============================================================================

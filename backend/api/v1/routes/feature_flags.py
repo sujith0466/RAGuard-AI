@@ -27,7 +27,12 @@ from backend.api.v1.schemas.feature_flag import (
     FeatureFlagWorkspaceRuleResponse,
 )
 from backend.core.auth.context import UserContext
-from backend.core.dependencies.auth import get_current_user, require_role
+from backend.core.dependencies.auth import (
+    get_current_user,
+    require_platform_admin,
+    verify_platform_admin_db,
+)
+from backend.models.entities.workspace_member import MemberStatus
 from backend.core.dependencies.database import (
     get_db,
     get_feature_flag_evaluation_service,
@@ -62,11 +67,10 @@ workspace_ff_router = APIRouter(prefix="/workspaces/{workspace_id}/feature-flags
     response_model=FeatureFlagResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Create master feature flag (Platform Admin only)",
-    dependencies=[Depends(require_role([Role.ADMIN]))],
 )
 async def create_feature_flag(
     request: FeatureFlagCreateRequest,
-    current_user: UserContext = Depends(get_current_user),
+    current_user: UserContext = Depends(require_platform_admin()),
     session: AsyncSession = Depends(get_db),
     management_service: FeatureFlagManagementService = Depends(get_feature_flag_management_service),
 ) -> FeatureFlagResponse:
@@ -86,6 +90,7 @@ async def create_feature_flag(
             default_variant_json=request.default_variant,
             target_environments=request.target_environments,
             change_reason=request.change_reason,
+            is_platform_admin=True,
         )
         return FeatureFlagResponse(
             success=True,
@@ -126,7 +131,7 @@ async def create_feature_flag(
 async def list_feature_flags(
     category: str | None = Query(None, description="Filter by category"),
     flag_repo: FeatureFlagRepository = Depends(get_feature_flag_repository),
-    current_user: UserContext = Depends(get_current_user),
+    current_user: UserContext = Depends(require_platform_admin()),
 ) -> FeatureFlagListResponse:
     """List all active master feature flags."""
     try:
@@ -171,7 +176,7 @@ async def list_feature_flags(
 async def get_feature_flag(
     flag_key: str,
     flag_repo: FeatureFlagRepository = Depends(get_feature_flag_repository),
-    current_user: UserContext = Depends(get_current_user),
+    current_user: UserContext = Depends(require_platform_admin()),
 ) -> FeatureFlagResponse:
     """Get details of a specific feature flag."""
     flag = await flag_repo.get_by_key(flag_key)
@@ -205,12 +210,11 @@ async def get_feature_flag(
     response_model=FeatureFlagResponse,
     status_code=status.HTTP_200_OK,
     summary="Update feature flag (Platform Admin only)",
-    dependencies=[Depends(require_role([Role.ADMIN]))],
 )
 async def update_feature_flag(
     flag_key: str,
     request: FeatureFlagUpdateRequest,
-    current_user: UserContext = Depends(get_current_user),
+    current_user: UserContext = Depends(require_platform_admin()),
     session: AsyncSession = Depends(get_db),
     management_service: FeatureFlagManagementService = Depends(get_feature_flag_management_service),
 ) -> FeatureFlagResponse:
@@ -229,6 +233,7 @@ async def update_feature_flag(
             default_variant_json=request.default_variant,
             target_environments=request.target_environments,
             change_reason=request.change_reason,
+            is_platform_admin=True,
         )
         return FeatureFlagResponse(
             success=True,
@@ -265,12 +270,11 @@ async def update_feature_flag(
     response_model=FeatureFlagResponse,
     status_code=status.HTTP_200_OK,
     summary="Toggle emergency killswitch (Platform Admin only)",
-    dependencies=[Depends(require_role([Role.ADMIN]))],
 )
 async def toggle_killswitch(
     flag_key: str,
     request: FeatureFlagKillswitchRequest,
-    current_user: UserContext = Depends(get_current_user),
+    current_user: UserContext = Depends(require_platform_admin()),
     session: AsyncSession = Depends(get_db),
     management_service: FeatureFlagManagementService = Depends(get_feature_flag_management_service),
 ) -> FeatureFlagResponse:
@@ -288,6 +292,7 @@ async def toggle_killswitch(
             key=flag_key,
             is_active=request.is_active,
             reason=request.reason,
+            is_platform_admin=True,
         )
         return FeatureFlagResponse(
             success=True,
@@ -324,17 +329,20 @@ async def toggle_killswitch(
     response_model=FeatureFlagHistoryResponse,
     status_code=status.HTTP_200_OK,
     summary="Get feature flag audit history (Platform Admin only)",
-    dependencies=[Depends(require_role([Role.ADMIN]))],
 )
 async def get_flag_history(
     flag_key: str,
     limit: int = Query(50, ge=1, le=100),
     management_service: FeatureFlagManagementService = Depends(get_feature_flag_management_service),
-    current_user: UserContext = Depends(get_current_user),
+    current_user: UserContext = Depends(require_platform_admin()),
 ) -> FeatureFlagHistoryResponse:
     """Fetch audit history log for a feature flag."""
     try:
-        history = await management_service.get_history(flag_key=flag_key, limit=limit)
+        history = await management_service.get_history(
+            flag_key=flag_key,
+            limit=limit,
+            is_platform_admin=True,
+        )
         return FeatureFlagHistoryResponse(
             success=True,
             data=[
@@ -381,9 +389,11 @@ async def evaluate_workspace_feature_flags(
     """Evaluate all feature flags for the calling user in the specified workspace context."""
     # Check membership unless platform admin
     workspace_role = None
-    if current_user.role != Role.ADMIN:
-        membership = await member_repo.get_membership(workspace_id, current_user.id)
-        if not membership:
+    if current_user.role == Role.PLATFORM_ADMIN:
+        await verify_platform_admin_db(session, current_user)
+    else:
+        membership = await member_repo.get_membership(workspace_id, current_user.id, include_suspended=False)
+        if not membership or membership.status != MemberStatus.ACTIVE.value:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found or access denied.")
         workspace_role = membership.role
 
@@ -432,9 +442,11 @@ async def evaluate_single_feature_flag(
 ) -> FeatureFlagEvaluationResponse:
     """Evaluate a specific feature flag with deterministic 7-step priority pipeline."""
     workspace_role = None
-    if current_user.role != Role.ADMIN:
-        membership = await member_repo.get_membership(workspace_id, current_user.id)
-        if not membership:
+    if current_user.role == Role.PLATFORM_ADMIN:
+        await verify_platform_admin_db(session, current_user)
+    else:
+        membership = await member_repo.get_membership(workspace_id, current_user.id, include_suspended=False)
+        if not membership or membership.status != MemberStatus.ACTIVE.value:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found or access denied.")
         workspace_role = membership.role
 
@@ -480,7 +492,10 @@ async def set_workspace_feature_flag_rule(
 ) -> FeatureFlagWorkspaceRuleResponse:
     """Configure or update workspace-specific override rule for a flag."""
     try:
-        is_platform_admin = current_user.role == Role.ADMIN
+        is_platform_admin = False
+        if current_user.role == Role.PLATFORM_ADMIN:
+            await verify_platform_admin_db(session, current_user)
+            is_platform_admin = True
         rule = await management_service.set_workspace_rule(
             session=session,
             workspace_id=workspace_id,
@@ -538,7 +553,10 @@ async def delete_workspace_feature_flag_rule(
 ) -> None:
     """Delete workspace override rule and revert back to global default behavior."""
     try:
-        is_platform_admin = current_user.role == Role.ADMIN
+        is_platform_admin = False
+        if current_user.role == Role.PLATFORM_ADMIN:
+            await verify_platform_admin_db(session, current_user)
+            is_platform_admin = True
         await management_service.delete_workspace_rule(
             session=session,
             workspace_id=workspace_id,

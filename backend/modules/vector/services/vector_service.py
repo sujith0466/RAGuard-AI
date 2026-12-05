@@ -363,7 +363,12 @@ class VectorStorageService:
             "document_id": str(doc_uuid),
         }
 
+        expected_collection = get_settings().qdrant.collection_name(tenant_id)
         if collection_name:
+            if collection_name != expected_collection:
+                raise ValueError(
+                    f"Cross-tenant collection access denied: '{collection_name}' does not belong to tenant '{tenant_id}'"
+                )
             col_list = [collection_name]
         else:
             # Discover target collections where this document was indexed
@@ -622,6 +627,11 @@ class VectorStorageService:
         """Return aggregate summary metrics for a tenant's vector collections."""
         return await self.repo.get_tenant_collection_summary(tenant_id)
 
-    async def get_collection_status(self, collection_name: str) -> CollectionSummaryDTO:
-        """Fetch live Qdrant cluster health summary for a specific collection."""
+    async def get_collection_status(self, collection_name: str, tenant_id: str) -> CollectionSummaryDTO:
+        """Fetch live Qdrant cluster health summary for a tenant-owned collection."""
+        expected_collection = get_settings().qdrant.collection_name(tenant_id)
+        if collection_name != expected_collection:
+            raise ValueError(
+                f"Cross-tenant collection access denied: '{collection_name}' does not belong to tenant '{tenant_id}'"
+            )
         return await self.provider.get_collection_info(collection_name)

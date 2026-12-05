@@ -179,7 +179,12 @@ class PasswordResetService:
                     new_token_iat = int(time.time())
                 invalid_before_val = str(new_token_iat)
             else:
-                invalid_before_val = str(int(time.time()))
+                invalid_before_val = str(int(time.time()) + 1)
+
+            try:
+                await self.redis.set(f"auth:user:{user.id}:invalid_before", invalid_before_val, ex=15 * 60)
+            except Exception as exc:
+                logger.warning("Failed to set user invalid_before in Redis", user_id=str(user.id), error=str(exc))
 
             for ws_id in workspace_ids:
                 try:
@@ -232,9 +237,16 @@ class PasswordResetService:
         # Dispatch in-app security notification post-commit
         if user.tenant_id:
             try:
+                from backend.database.rls import apply_rls_context
                 from backend.services.notification.notification_service import NotificationService
                 from backend.models.entities.notification import NotificationCategory, NotificationSeverity
 
+                await apply_rls_context(
+                    self.session,
+                    tenant_id=str(user.tenant_id),
+                    user_id=str(user.id),
+                    bypass=True,
+                )
                 notif_svc = NotificationService(self.session)
                 title = "Password Changed" if action == "password_change.completed" else "Password Reset Completed"
                 msg = "Your account password was updated successfully. Other active sessions were signed out."
@@ -260,6 +272,8 @@ class PasswordResetService:
     async def generate_and_send_reset_token(self, email: str) -> None:
         """Generates a secure token and dispatches the reset email."""
         email_normalized = email.lower().strip()
+        from backend.database.rls import apply_rls_context
+        await apply_rls_context(self.session, bypass=True)
         user = await self.user_repo.get_by_email(email_normalized)
 
         # Always log that a request was made
@@ -273,6 +287,8 @@ class PasswordResetService:
         # Generate secure raw token
         raw_token = secrets.token_urlsafe(64)
         token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+        from backend.database.rls import apply_rls_context
+        await apply_rls_context(self.session, bypass=True)
 
         user.password_reset_token_hash = token_hash
         user.password_reset_token_expires_at = datetime.datetime.now(datetime.UTC) + datetime.timedelta(hours=1)
@@ -291,10 +307,17 @@ class PasswordResetService:
     ) -> None:
         """Validates token and updates the user's password."""
         token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+        from backend.database.rls import apply_rls_context
+        await apply_rls_context(self.session, bypass=True)
 
-        stmt = select(User).where(
-            User.password_reset_token_hash == token_hash,
-            User.is_deleted.is_(False),
+        stmt = (
+            select(User)
+            .where(
+                User.password_reset_token_hash == token_hash,
+                User.is_deleted.is_(False),
+                User.is_active.is_(True),
+            )
+            .with_for_update()
         )
         result = await self.session.execute(stmt)
         user = result.scalar_one_or_none()
@@ -340,6 +363,8 @@ class PasswordResetService:
         timing side channels.
         """
         email_normalized = email.lower().strip()
+        from backend.database.rls import apply_rls_context
+        await apply_rls_context(self.session, bypass=True)
         email_hash = hashlib.sha256(email_normalized.encode("utf-8")).hexdigest()
 
         # Enforce rate limits on email_hash (Oracle Elimination)
@@ -458,6 +483,8 @@ class PasswordResetService:
             The raw 256-bit URL-safe reset token valid for 15 minutes.
         """
         email_normalized = email.lower().strip()
+        from backend.database.rls import apply_rls_context
+        await apply_rls_context(self.session, bypass=True)
         user = await self.user_repo.get_by_email(email_normalized)
 
         if not user or not user.is_active or user.is_deleted:
@@ -561,6 +588,8 @@ class PasswordResetService:
         """Validates the 256-bit CSPRNG reset token and completes password reset."""
         email_normalized = email.lower().strip()
         try:
+            from backend.database.rls import apply_rls_context
+            await apply_rls_context(self.session, bypass=True)
             user = await self.user_repo.get_by_email(email_normalized, for_update=True)
 
             if not user or not user.is_active or user.is_deleted:
@@ -772,6 +801,7 @@ class PasswordResetService:
                 PasswordRecoveryOTP.is_invalidated.is_(False),
             )
             .order_by(PasswordRecoveryOTP.requested_at.desc())
+            .with_for_update()
         )
         res = await self.session.execute(stmt)
         otp_entry = res.scalars().first()

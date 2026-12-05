@@ -14,7 +14,7 @@ from backend.ai.wrapper.namespace import NamespaceResolver
 from backend.ai.wrapper.service import AIWrapperService
 from backend.api.v1.schemas.common import ResponseMetadata, SuccessResponse
 from backend.core.auth.context import UserContext
-from backend.core.dependencies.auth import get_current_user, require_role, require_workspace
+from backend.core.dependencies.auth import get_current_user, require_platform_admin, require_workspace
 from backend.core.dependencies.quota import enforce_workspace_quota
 from backend.core.permissions.rbac import Role
 
@@ -224,7 +224,7 @@ async def _record_ai_route_usage(
 async def ai_health(
     request: Request,
     manager: LLMProviderManager = Depends(get_llm_manager),
-    user: UserContext = Depends(require_role(Role.PLATFORM_ADMIN))
+    user: UserContext = Depends(require_platform_admin())
 ):
     health_data = await manager.detailed_health_check()
     return SuccessResponse(
@@ -248,7 +248,7 @@ async def ai_capabilities(
 
 @router.delete("/cache/namespace", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_namespace_cache(
-    user: UserContext = Depends(require_role(Role.PLATFORM_ADMIN)),
+    user: UserContext = Depends(require_platform_admin()),
     resolver: NamespaceResolver = Depends(get_namespace_resolver)
 ):
     cache_key = f"raguard:{user.tenant_id}:namespace:binding"

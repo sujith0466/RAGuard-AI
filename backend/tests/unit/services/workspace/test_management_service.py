@@ -392,7 +392,8 @@ async def test_suspend_workspace_success(service, mock_session, mock_workspace_r
         expected_updated_at=updated_at,
         confirmation_name="Production Workspace",
         reason_code="BILLING",
-        reason_text="Payment overdue"
+        reason_text="Payment overdue",
+        is_platform_admin=True,
     )
 
     assert workspace.status == WorkspaceStatus.SUSPENDED.value
@@ -424,7 +425,8 @@ async def test_suspend_workspace_confirmation_mismatch(service, mock_session, mo
             expected_updated_at=updated_at,
             confirmation_name="Wrong Workspace",
             reason_code="BILLING",
-            reason_text="Payment overdue"
+            reason_text="Payment overdue",
+            is_platform_admin=True,
         )
 
 
@@ -451,7 +453,8 @@ async def test_suspend_workspace_already_suspended_conflict(service, mock_sessio
             expected_updated_at=updated_at,
             confirmation_name="Production Workspace",
             reason_code="BILLING",
-            reason_text="Payment overdue"
+            reason_text="Payment overdue",
+            is_platform_admin=True,
         )
 
 
@@ -479,7 +482,8 @@ async def test_suspend_workspace_concurrency_conflict(service, mock_session, moc
             expected_updated_at=expected_updated_at,
             confirmation_name="Production Workspace",
             reason_code="BILLING",
-            reason_text="Payment overdue"
+            reason_text="Payment overdue",
+            is_platform_admin=True,
         )
 
 
@@ -507,7 +511,8 @@ async def test_unsuspend_workspace_success(service, mock_session, mock_workspace
         admin_id=admin_id,
         admin_email="admin@raguard.ai",
         expected_updated_at=updated_at,
-        reason_text="Payment resolved"
+        reason_text="Payment resolved",
+        is_platform_admin=True,
     )
 
     assert workspace.status == WorkspaceStatus.ACTIVE.value
@@ -537,7 +542,8 @@ async def test_unsuspend_workspace_already_active_conflict(service, mock_session
             admin_id=admin_id,
             admin_email="admin@raguard.ai",
             expected_updated_at=updated_at,
-            reason_text="Payment resolved"
+            reason_text="Payment resolved",
+            is_platform_admin=True,
         )
 
 
@@ -563,5 +569,33 @@ async def test_unsuspend_workspace_concurrency_conflict(service, mock_session, m
             admin_id=admin_id,
             admin_email="admin@raguard.ai",
             expected_updated_at=expected_updated_at,
-            reason_text="Payment resolved"
+            reason_text="Payment resolved",
+            is_platform_admin=True,
+        )
+
+
+@pytest.mark.asyncio
+async def test_suspend_and_unsuspend_fail_closed_without_platform_admin(service, mock_session):
+    workspace_id = uuid.uuid4()
+    admin_id = uuid.uuid4()
+    now = datetime.now(UTC)
+
+    with pytest.raises(WorkspaceUnauthorizedError, match="Platform administrator privileges required"):
+        await service.suspend_workspace(
+            session=mock_session,
+            workspace_id=workspace_id,
+            admin_id=admin_id,
+            admin_email="tenant-admin@acme.com",
+            expected_updated_at=now,
+            confirmation_name="Acme",
+            reason_code="BILLING",
+        )
+
+    with pytest.raises(WorkspaceUnauthorizedError, match="Platform administrator privileges required"):
+        await service.unsuspend_workspace(
+            session=mock_session,
+            workspace_id=workspace_id,
+            admin_id=admin_id,
+            admin_email="tenant-admin@acme.com",
+            expected_updated_at=now,
         )

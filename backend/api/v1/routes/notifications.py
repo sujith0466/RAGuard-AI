@@ -1,6 +1,7 @@
 import asyncio
 import json
 from typing import Any, Optional
+import uuid
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, Query, status
 from pydantic import ValidationError
@@ -35,22 +36,58 @@ async def get_user_from_token(token: str, session: AsyncSession) -> Optional[Use
 @router.websocket("/ws")
 async def websocket_notifications(
     websocket: WebSocket,
-    token: str = Query(..., description="JWT access token for authentication"),
 ):
     """
     WebSocket endpoint for real-time in-app notifications via Redis Pub/Sub.
+    Requires first-message authentication ({type: 'auth', token}) to prevent JWTs in URLs/logs.
     """
     await websocket.accept()
 
-    # 1. Authenticate the WebSocket connection
-    async for session in get_db():
-        user = await get_user_from_token(token, session)
-        break
-    if not user or not user.tenant_id:
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid token or missing tenant")
+    token: str | None = None
+    try:
+        raw_auth = await asyncio.wait_for(websocket.receive_text(), timeout=5.0)
+        auth_msg = json.loads(raw_auth)
+        if isinstance(auth_msg, dict) and auth_msg.get("type") == "auth":
+            token = auth_msg.get("token")
+    except Exception:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Authentication required")
         return
 
-    tenant_id = str(user.tenant_id)
+    if not token:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Authentication required")
+        return
+
+    # 1. Authenticate the WebSocket connection & verify active workspace membership
+    from backend.database.engine import get_session_factory
+    from backend.models.entities.workspace_member import MemberStatus, WorkspaceMember
+
+    session_factory = get_session_factory()
+    async with session_factory() as session:
+        from backend.database.rls import apply_rls_context
+        await apply_rls_context(session, bypass=True)
+        user = await get_user_from_token(token, session)
+        if not user or not user.tenant_id:
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid token or missing tenant")
+            return
+
+        tenant_id = str(user.tenant_id)
+        try:
+            ws_uuid = uuid.UUID(tenant_id)
+        except ValueError:
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid workspace context")
+            return
+
+        mem_res = await session.execute(
+            select(WorkspaceMember.id).where(
+                WorkspaceMember.workspace_id == ws_uuid,
+                WorkspaceMember.user_id == user.id,
+                WorkspaceMember.status == MemberStatus.ACTIVE.value,
+                WorkspaceMember.is_deleted.is_(False),
+            )
+        )
+        if mem_res.scalar_one_or_none() is None:
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Workspace membership required")
+            return
 
     # 2. Connect to Redis Pub/Sub for the user's specific workspace
     settings = get_settings()
@@ -68,6 +105,13 @@ async def websocket_notifications(
             message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
             if message and message["type"] == "message":
                 data = message["data"].decode("utf-8")
+                try:
+                    parsed = json.loads(data)
+                    target_uid = parsed.get("user_id")
+                    if target_uid and str(target_uid) != str(user.id):
+                        continue
+                except Exception:
+                    pass
                 await websocket.send_text(data)
 
             # Also occasionally check if the client closed the connection

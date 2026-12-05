@@ -21,18 +21,17 @@ class WorkspaceRole(str, enum.Enum):
     OWNER = "OWNER"
     ADMIN = "ADMIN"
     MEMBER = "MEMBER"
-    VIEWER = "VIEWER"
 
     @classmethod
     def from_str(cls, value: str | None) -> "WorkspaceRole":
-        """Safely parse string into WorkspaceRole enum with fallback to MEMBER."""
-        if not value:
-            return cls.MEMBER
+        """Strictly parse string into canonical WorkspaceRole enum (OWNER, ADMIN, MEMBER)."""
+        if not value or not isinstance(value, str):
+            raise ValueError("Workspace role is required.")
         val_upper = value.strip().upper()
         try:
             return cls(val_upper)
-        except ValueError:
-            return cls.MEMBER
+        except ValueError as exc:
+            raise ValueError(f"Invalid or deprecated workspace role: '{value}'.") from exc
 
     @classmethod
     def is_valid(cls, value: str | None) -> bool:

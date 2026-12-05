@@ -168,13 +168,23 @@ apiClient.interceptors.response.use(
           const currentUser = useAuthStore.getState().user
           if (currentUser) {
             useAuthStore.getState().setAuth(currentUser, newToken)
+          } else {
+            useAuthStore.getState().setToken(newToken)
           }
           processRefreshQueue(newToken)
           originalRequest.headers.Authorization = `Bearer ${newToken}`
           return apiClient(originalRequest)
-        } catch {
+        } catch (refreshError: unknown) {
           processRefreshQueue(null)
-          useAuthStore.getState().clearAuth()
+          const isAuthRejection =
+            refreshError instanceof ApiError &&
+            (refreshError.status === 401 || refreshError.status === 403)
+          if (isAuthRejection) {
+            useAuthStore.getState().clearAuth()
+          }
+          if (refreshError instanceof ApiError && !isAuthRejection) {
+            return Promise.reject(refreshError)
+          }
           const apiError = error.response?.data?.error
             ? new ApiError(
                 error.response.data.error.message,

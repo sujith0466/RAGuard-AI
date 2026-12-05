@@ -94,7 +94,7 @@ class WorkspacePreviewData(BaseModel):
     )
     default_join_role: str = Field(
         default="MEMBER",
-        description="Default role assigned to entrants ('MEMBER', 'VIEWER')",
+        description="Default role assigned to entrants ('MEMBER')",
     )
 
     @field_validator("workspace_id")
@@ -120,8 +120,8 @@ class WorkspacePreviewData(BaseModel):
     @classmethod
     def validate_default_role(cls, v: str) -> str:
         role_upper = v.strip().upper()
-        if role_upper not in {"MEMBER", "VIEWER"}:
-            raise ValueError("Preview join role must be a non-elevated role ('MEMBER' or 'VIEWER').")
+        if role_upper != "MEMBER":
+            raise ValueError("Preview join role must be 'MEMBER'.")
         return role_upper
 
 
@@ -235,7 +235,7 @@ class JoinCodeSettingsSchema(BaseModel):
     )
     default_role: str = Field(
         default="MEMBER",
-        description="Default role assigned to entrants ('MEMBER', 'VIEWER')",
+        description="Default role assigned to entrants ('MEMBER')",
     )
     require_approval: bool = Field(
         default=False,
@@ -270,10 +270,10 @@ class JoinCodeSettingsSchema(BaseModel):
     @classmethod
     def validate_default_role(cls, v: str) -> str:
         role_upper = v.strip().upper()
-        if role_upper not in {"MEMBER", "VIEWER"}:
+        if role_upper != "MEMBER":
             raise ValueError(
-                f"Join code default role must be 'MEMBER' or 'VIEWER', got '{v}'. "
-                "Join codes cannot grant elevated roles ('OWNER', 'ADMIN')."
+                f"Join code default role must be 'MEMBER', got '{v}'. "
+                "Join codes cannot grant elevated roles ('OWNER', 'ADMIN') or legacy roles ('VIEWER')."
             )
         return role_upper
 

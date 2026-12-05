@@ -51,7 +51,7 @@ async def bootstrap(force: bool, seed_only: bool, verify: bool):
     # 1. Accounts Setup
     accounts = [
         {"email": "qa@raguard.ai", "password": "RaguardQA2026!", "role": "admin", "tenant": "demo-tenant-1"},
-        {"email": "user@raguard.ai", "password": "RaguardQA2026!", "role": "viewer", "tenant": "demo-tenant-1"}
+        {"email": "user@raguard.ai", "password": "RaguardQA2026!", "role": "member", "tenant": "demo-tenant-1"}
     ]
 
     jwts = {}

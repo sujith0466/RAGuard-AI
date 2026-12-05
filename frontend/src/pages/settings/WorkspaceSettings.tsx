@@ -3,6 +3,7 @@ import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import { Card, Input, Label, Button } from '@/components/common'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { useToast } from '@/hooks/useToast'
+import { apiClient } from '@/api/client'
 import { userService } from '@/services/userService'
 import { workspaceSettingsService, WorkspaceSettingsData } from '@/services/workspaceSettingsService'
 import { workspaceService, buildWorkspaceJoinLink } from '@/services/workspaceService'
@@ -68,7 +69,7 @@ export function WorkspaceSettings() {
   const [generatingCode, setGeneratingCode] = useState(false)
   const [joinCodeForm, setJoinCodeForm] = useState({
     enabled: true,
-    default_role: 'MEMBER' as 'MEMBER' | 'VIEWER',
+    default_role: 'MEMBER' as 'MEMBER',
     require_approval: false,
     max_uses: '' as string,
     expires_in_days: '30' as string,
@@ -94,7 +95,7 @@ export function WorkspaceSettings() {
   const [generateOptions, setGenerateOptions] = useState({
     expires_in_days: 30,
     max_uses: '' as string,
-    default_role: 'MEMBER' as 'MEMBER' | 'VIEWER',
+    default_role: 'MEMBER' as 'MEMBER',
     require_approval: false,
   })
 
@@ -245,7 +246,7 @@ export function WorkspaceSettings() {
 
       setJoinCodeForm({
         enabled: Boolean(data.enabled),
-        default_role: (data.default_role as 'MEMBER' | 'VIEWER') || 'MEMBER',
+        default_role: (data.default_role === 'MEMBER' ? 'MEMBER' : 'MEMBER') as 'MEMBER',
         require_approval: Boolean(data.require_approval),
         max_uses: data.max_uses ? String(data.max_uses) : '',
         expires_in_days: expDaysStr,
@@ -446,28 +447,16 @@ export function WorkspaceSettings() {
       if (exportStartDate) query.append('start_date', exportStartDate)
       if (exportEndDate) query.append('end_date', exportEndDate)
 
-      const res = await fetch(`/api/v1/workspaces/${workspaceId}/chat/export?${query.toString()}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
+      const res = await apiClient.get(
+        `/workspaces/${workspaceId}/chat/export?${query.toString()}`,
+        { responseType: 'blob' },
+      )
 
-      if (!res.ok) {
-        if (res.status === 403) {
-          throw new Error('Insufficient permissions to export workspace data.')
-        }
-        const errJson = await res.json().catch(() => null)
-        const errorMsg =
-          errJson?.error?.message ||
-          errJson?.detail ||
-          (typeof errJson?.message === 'string' ? errJson.message : null) ||
-          'Export failed'
-        throw new Error(errorMsg)
-      }
-
-      const blob = await res.blob()
+      const blob = res.data as Blob
       const url = window.URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      const contentDisposition = res.headers.get('content-disposition')
+      const contentDisposition = res.headers?.['content-disposition'] as string | undefined
       let filename = `chat_export_${workspaceId}.${exportFormat}`
       if (contentDisposition && contentDisposition.includes('filename=')) {
         filename = contentDisposition.split('filename=')[1].replace(/"/g, '')
@@ -1190,9 +1179,6 @@ export function WorkspaceSettings() {
                           onChange={e => setJoinCodeForm(prev => ({ ...prev, default_role: e.target.value as any }))}
                           className="w-full flex h-10 items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-primary"
                         >
-                          {joinCodeForm.default_role === 'VIEWER' && (
-                            <option value="VIEWER" disabled>VIEWER (Legacy - Read-Only Access)</option>
-                          )}
                           <option value="MEMBER">MEMBER (Standard Access)</option>
                         </select>
                       </div>

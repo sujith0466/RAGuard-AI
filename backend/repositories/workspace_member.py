@@ -40,7 +40,7 @@ class WorkspaceMemberRepository(BaseRepository[WorkspaceMember]):
         self,
         workspace_id: uuid.UUID,
         user_id: uuid.UUID,
-        include_suspended: bool = True,
+        include_suspended: bool = False,
         include_deleted: bool = False,
     ) -> WorkspaceMember | None:
         """Fetch a user's membership in a specific workspace."""

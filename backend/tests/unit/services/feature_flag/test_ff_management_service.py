@@ -68,6 +68,7 @@ async def test_create_feature_flag_success():
             key="semantic_reranker",
             name="Semantic Reranker",
             category=FlagCategory.RAG,
+            is_platform_admin=True,
         )
 
     assert created.key == "semantic_reranker"
@@ -131,8 +132,36 @@ async def test_toggle_killswitch():
             key="vector_search_v2",
             is_active=True,
             reason="High latency observed in Qdrant cluster",
+            is_platform_admin=True,
         )
 
     assert updated.is_killswitch_active is True
     assert updated.version == 2
     assert history_repo.create.called
+
+
+@pytest.mark.asyncio
+async def test_master_flag_operations_fail_closed_without_platform_admin():
+    from backend.services.workspace.management_service import WorkspaceUnauthorizedError
+
+    service = FeatureFlagManagementService(
+        AsyncMock(), AsyncMock(), AsyncMock(), AsyncMock(), AsyncMock()
+    )
+    session = AsyncMock()
+    actor_id = uuid.uuid4()
+
+    with pytest.raises(WorkspaceUnauthorizedError, match="Platform administrator privileges required"):
+        await service.create_flag(
+            session=session,
+            actor_id=actor_id,
+            key="blocked_flag",
+            name="Blocked Flag",
+        )
+
+    with pytest.raises(WorkspaceUnauthorizedError, match="Platform administrator privileges required"):
+        await service.toggle_killswitch(
+            session=session,
+            actor_id=actor_id,
+            key="vector_search_v2",
+            is_active=True,
+        )

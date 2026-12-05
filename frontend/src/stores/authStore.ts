@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { AuthStatus, UserContext, AuthError } from '@/types'
 import { storage, STORAGE_KEYS } from '@/utils/storage'
+import { purgeTenantAndFeatureState } from '@/utils/sessionPurge'
 
 interface AuthStoreState {
   status: AuthStatus
@@ -30,6 +31,10 @@ export const useAuthStore = create<AuthStoreState & AuthStoreActions>()((set) =>
   setStatus: (status) => set({ status }),
 
   setAuth: (user, token) => {
+    const prevUserId = useAuthStore.getState().user?.id
+    if (prevUserId && user?.id && prevUserId !== user.id) {
+      purgeTenantAndFeatureState()
+    }
     storage.set(STORAGE_KEYS.SESSION_HINT, true)
     return set({ status: 'AUTHENTICATED', user, token, error: undefined })
   },
@@ -39,6 +44,7 @@ export const useAuthStore = create<AuthStoreState & AuthStoreActions>()((set) =>
 
   clearAuth: () => {
     storage.remove(STORAGE_KEYS.SESSION_HINT)
+    purgeTenantAndFeatureState()
     return set({ ...initialState, status: 'UNAUTHENTICATED' })
   },
 

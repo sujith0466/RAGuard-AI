@@ -116,10 +116,10 @@ async def get_transfer_former_owner_departure(
         WorkspaceMember.is_deleted == False,
     )
     member = (await session.execute(mem_stmt)).scalar_one_or_none()
-    if not member:
+    if not member or (member.role or "").strip().upper() not in ("OWNER", "ADMIN"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access denied: user is not an active member of this workspace",
+            detail="Access denied: OWNER or ADMIN role required to inspect departure records",
         )
 
     repo = WorkspaceFormerOwnerDepartureRepository(session)

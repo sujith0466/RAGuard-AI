@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 import time
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession

@@ -65,12 +65,16 @@ def _build_metadata(request: Request) -> ResponseMetadata:
     return ResponseMetadata(request_id=req_id)
 
 
-def _resolve_target_tenant(
+async def _resolve_target_tenant(
     user: UserContext,
     workspace_id: uuid.UUID | None,
+    session: AsyncSession,
 ) -> str | None:
     user_role = Role.from_str(user.role) if isinstance(user.role, str) else user.role
     if user_role == Role.PLATFORM_ADMIN:
+        from backend.core.dependencies.auth import verify_platform_admin_db
+
+        await verify_platform_admin_db(session, user)
         return str(workspace_id) if workspace_id else None
 
     user_tenant = getattr(user, "tenant_id", None)
@@ -84,6 +88,13 @@ def _resolve_target_tenant(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied: Cannot view pipeline diagnostics for another workspace",
         )
+    from backend.core.dependencies.workspace import require_workspace_admin_or_owner
+
+    await require_workspace_admin_or_owner(
+        workspace_id=uuid.UUID(str(user_tenant)),
+        current_user=user,
+        session=session,
+    )
     return str(user_tenant)
 
 
@@ -105,7 +116,7 @@ async def get_pipeline_health(
     Calculates stranded jobs, storage discrepancies, vector parity drift, and
     reconciliation classifications in strict read-only mode.
     """
-    target_tenant = _resolve_target_tenant(user, workspace_id)
+    target_tenant = await _resolve_target_tenant(user, workspace_id, session)
 
     # 1. Stranded jobs query (PENDING older than 10 mins OR FAILED_DISPATCH)
     now_utc = datetime.now(timezone.utc)
@@ -238,7 +249,7 @@ async def trigger_reconciliation_scan(
             detail="Mutating execution mode is disabled. Use controlled recovery playbook D2.8.",
         )
 
-    target_tenant = _resolve_target_tenant(user, workspace_id)
+    target_tenant = await _resolve_target_tenant(user, workspace_id, session)
 
     report = await DocumentReconciliationService.scan_tenant(
         tenant_id=target_tenant,

@@ -7,6 +7,7 @@ import secrets
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.core.exceptions.auth import AuthenticationException
+from backend.database.rls import apply_rls_context
 from backend.repositories.implementations.user_repository import UserRepository
 
 
@@ -19,10 +20,12 @@ class EmailVerificationService:
 
     async def generate_and_store_token(self, email: str) -> str:
         """Generates a raw token, stores its hash, and returns the raw token."""
-        user = await self.user_repo.get_by_email(email)
-        if not user:
-            # We return a dummy token to prevent enumeration during resend flows.
-            return secrets.token_urlsafe(32)
+        email_normalized = email.lower().strip()
+        await apply_rls_context(self.session, bypass=True)
+        user = await self.user_repo.get_by_email(email_normalized)
+        if not user or not user.is_active or user.is_deleted:
+            # Return empty string so callers never dispatch email to nonexistent/inactive addresses
+            return ""
 
         if user.is_verified:
             # Already verified
@@ -39,8 +42,10 @@ class EmailVerificationService:
 
     async def verify_token(self, email: str, raw_token: str) -> bool:
         """Validates the raw token against the stored hash and marks user verified."""
-        user = await self.user_repo.get_by_email(email)
-        if not user:
+        email_normalized = email.lower().strip()
+        await apply_rls_context(self.session, bypass=True)
+        user = await self.user_repo.get_by_email(email_normalized)
+        if not user or not user.is_active or user.is_deleted:
             raise AuthenticationException("Invalid verification request")
 
         if user.is_verified:

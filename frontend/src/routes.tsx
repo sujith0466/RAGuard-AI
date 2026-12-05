@@ -91,10 +91,12 @@ import { BackendUnavailableBanner } from '@/components/auth'
 export function ProtectedRoute({
   children,
   adminOnly = false,
+  platformAdminOnly = false,
   requireWorkspace = true,
 }: {
   children: React.ReactNode
   adminOnly?: boolean
+  platformAdminOnly?: boolean
   requireWorkspace?: boolean
 }) {
   const location = useLocation()
@@ -132,8 +134,11 @@ export function ProtectedRoute({
     return <Navigate to="/onboarding" replace />
   }
 
-  // 4. Role check for adminOnly routes
+  // 4. Role check for platformAdminOnly & adminOnly routes
   const userRole = String(user?.role || '').trim().toLowerCase()
+  if (platformAdminOnly && userRole !== 'platform_admin') {
+    return <Navigate to="/dashboard" replace />
+  }
   if (adminOnly && !['admin', 'owner', 'platform_admin'].includes(userRole)) {
     return <Navigate to="/dashboard" replace />
   }
@@ -380,7 +385,14 @@ export const router = createBrowserRouter([
                   { path: 'members', element: <WorkspaceMembersPage /> },
                   { path: 'quota', element: <QuotaBillingPage /> },
                   { path: 'audit', element: <AuditLogsPage /> },
-                  { path: 'platform', element: <PlatformAdminPage /> },
+                  {
+                    path: 'platform',
+                    element: (
+                      <ProtectedRoute platformAdminOnly requireWorkspace={false}>
+                        <PlatformAdminPage />
+                      </ProtectedRoute>
+                    ),
+                  },
                 ]
               },
             ],

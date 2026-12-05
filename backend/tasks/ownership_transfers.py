@@ -20,6 +20,7 @@ from celery.utils.log import get_task_logger
 from sqlalchemy import distinct, func, select, update
 
 from backend.database.engine import get_session_factory
+from backend.database.rls import rls_context_scope
 from backend.models.entities.workspace import Workspace
 from backend.models.entities.workspace_former_owner_departure import FormerOwnerDepartureType
 from backend.models.entities.workspace_member import (
@@ -54,7 +55,8 @@ logger = get_task_logger(__name__)
 )
 def sweep_expired_ownership_transfers():
     """Periodic task running every 15 minutes to sweep and expire overdue transfers."""
-    return asyncio.run(_async_sweep_expired_transfers())
+    with rls_context_scope(bypass=True):
+        return asyncio.run(_async_sweep_expired_transfers())
 
 
 async def _async_sweep_expired_transfers() -> dict:
@@ -142,7 +144,8 @@ async def _async_sweep_expired_transfers() -> dict:
 )
 def sweep_unresponsive_former_owners():
     """Periodic task running every 15 minutes to sweep and timeout unresponsive former owners."""
-    return asyncio.run(_async_sweep_unresponsive_transfers())
+    with rls_context_scope(bypass=True):
+        return asyncio.run(_async_sweep_unresponsive_transfers())
 
 
 async def _async_sweep_unresponsive_transfers() -> dict:
@@ -258,6 +261,14 @@ async def _async_sweep_unresponsive_transfers() -> dict:
                         timed_out_count += 1
 
                 await session.commit()
+                try:
+                    from backend.core.security.jwt import get_jwt_service
+
+                    jwt_svc = get_jwt_service()
+                    for t in transfers:
+                        await jwt_svc.revoke_user_workspace_tokens(str(t.nominated_by_user_id), str(ws_id))
+                except Exception as rev_exc:
+                    logger.warning("Failed to revoke tokens after timeout sweep", workspace_id=str(ws_id), error=str(rev_exc))
             except Exception as e:
                 await session.rollback()
                 error_count += 1
@@ -284,7 +295,8 @@ async def _async_sweep_unresponsive_transfers() -> dict:
 )
 def sweep_automatic_role_fallbacks():
     """Periodic task running every 15 minutes to apply automatic ADMIN fallback for STAY transfers."""
-    return asyncio.run(_async_sweep_automatic_fallbacks())
+    with rls_context_scope(bypass=True):
+        return asyncio.run(_async_sweep_automatic_fallbacks())
 
 
 async def _async_sweep_automatic_fallbacks() -> dict:
@@ -404,6 +416,14 @@ async def _async_sweep_automatic_fallbacks() -> dict:
                         fallback_count += 1
 
                 await session.commit()
+                try:
+                    from backend.core.security.jwt import get_jwt_service
+
+                    jwt_svc = get_jwt_service()
+                    for t in transfers:
+                        await jwt_svc.revoke_user_workspace_tokens(str(t.nominated_by_user_id), str(ws_id))
+                except Exception as rev_exc:
+                    logger.warning("Failed to revoke tokens after fallback sweep", workspace_id=str(ws_id), error=str(rev_exc))
             except Exception as e:
                 await session.rollback()
                 error_count += 1
@@ -430,7 +450,8 @@ async def _async_sweep_automatic_fallbacks() -> dict:
 )
 def sweep_role_decision_reminders():
     """Periodic task running hourly to dispatch role decision reminders to the new owner."""
-    return asyncio.run(_async_sweep_role_reminders())
+    with rls_context_scope(bypass=True):
+        return asyncio.run(_async_sweep_role_reminders())
 
 
 async def _async_sweep_role_reminders() -> dict:

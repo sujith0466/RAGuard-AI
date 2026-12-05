@@ -81,6 +81,8 @@ class WorkspaceMembershipService:
             raise MembershipUnauthorizedError("Actor is not a member of this workspace.")
         if actor_member.status == MemberStatus.SUSPENDED.value:
             raise MembershipUnauthorizedError("Suspended members cannot perform workspace operations.")
+        if actor_member.status != MemberStatus.ACTIVE.value:
+            raise MembershipUnauthorizedError("Only active workspace members can perform workspace operations.")
         return actor_member
 
     async def list_members(
@@ -194,8 +196,8 @@ class WorkspaceMembershipService:
                 f"Noncanonical role value '{new_role}'. Role must be uppercase and without whitespace."
             )
 
-        if new_role == WorkspaceRole.VIEWER.value:
-            raise MembershipError("Role VIEWER is deprecated and cannot be assigned.")
+        if new_role == "VIEWER":
+            raise MembershipError("Role VIEWER has been removed and cannot be assigned.")
 
         if new_role not in (WorkspaceRole.ADMIN.value, WorkspaceRole.MEMBER.value, WorkspaceRole.OWNER.value):
             raise MembershipError(f"Invalid workspace role: {new_role}")
@@ -230,11 +232,14 @@ class WorkspaceMembershipService:
 
         old_role = member.role.upper()
         if old_role == new_role:
+            await session.rollback()
             return member  # No change
 
-        # ADMIN cannot demote or modify an OWNER
+        # ADMIN cannot demote or modify an OWNER or peer ADMIN
         if actor_role == WorkspaceRole.ADMIN.value and old_role == WorkspaceRole.OWNER.value:
             raise MembershipUnauthorizedError("ADMIN cannot modify the role of an OWNER.")
+        if actor_role == WorkspaceRole.ADMIN.value and old_role == WorkspaceRole.ADMIN.value:
+            raise MembershipUnauthorizedError("ADMIN cannot modify the role of a peer ADMIN.")
 
         # 4. Last Owner Protection (Decision D-3.1)
         if old_role == WorkspaceRole.OWNER.value and new_role != WorkspaceRole.OWNER.value:
@@ -243,10 +248,11 @@ class WorkspaceMembershipService:
                 raise MembershipConflictError("Cannot demote the last remaining OWNER of the workspace.")
 
         if dry_run:
-            # Create a clone for the return value without saving to DB
+            # Create a clone for the return value without saving to DB, and release row locks
             import copy
             member_copy = copy.copy(member)
             member_copy.role = new_role
+            await session.rollback()
             return member_copy
 
         # 5. Persist update
@@ -496,6 +502,8 @@ class WorkspaceMembershipService:
 
         if not is_self_removal and actor_role == WorkspaceRole.ADMIN.value and member.role.upper() == WorkspaceRole.OWNER.value:
             raise MembershipUnauthorizedError("ADMIN cannot remove an OWNER.")
+        if not is_self_removal and actor_role == WorkspaceRole.ADMIN.value and member.role.upper() == WorkspaceRole.ADMIN.value:
+            raise MembershipUnauthorizedError("ADMIN cannot remove a peer ADMIN.")
 
         # Last Owner Protection (Decision D-3.1, Q11)
         if member.role.upper() == WorkspaceRole.OWNER.value:

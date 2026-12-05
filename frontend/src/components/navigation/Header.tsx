@@ -111,8 +111,8 @@ export function Header() {
   const [isJoinAccessOpen, setIsJoinAccessOpen] = useState(false)
 
   const role = String(user?.role || '').trim().toLowerCase()
-  // Canonical MEMBER or historical VIEWER compatibility
-  const canAccessJoinCode = Boolean(user && (role === 'member' || role === 'viewer'))
+  // Canonical MEMBER role
+  const canAccessJoinCode = Boolean(user && role === 'member')
 
   return (
     <header className="sticky top-0 z-30 flex h-14 w-full items-center justify-between border-b border-border bg-background/80 px-4 backdrop-blur-md shrink-0">

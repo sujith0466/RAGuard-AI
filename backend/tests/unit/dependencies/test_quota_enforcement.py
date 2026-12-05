@@ -137,10 +137,20 @@ async def test_workspace_membership_authorization_non_member_raises_403():
 
 @pytest.mark.asyncio
 async def test_workspace_membership_authorization_platform_admin_bypasses():
+    from types import SimpleNamespace
+
     ws_id = uuid.uuid4()
     user_id = uuid.uuid4()
     user = UserContext(id=user_id, email="admin@platform.com", role=Role.PLATFORM_ADMIN.value)
     session = AsyncMock()
+    db_res = MagicMock()
+    db_res.scalar_one_or_none.return_value = SimpleNamespace(
+        id=user_id,
+        is_active=True,
+        is_deleted=False,
+        role="platform_admin",
+    )
+    session.execute.return_value = db_res
 
     result = await get_workspace_member_or_raise(ws_id, user, session)
     assert result is None

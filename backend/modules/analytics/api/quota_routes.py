@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.core.auth.context import UserContext
-from backend.core.dependencies.auth import get_current_user
+from backend.core.dependencies.auth import get_current_user, is_verified_platform_admin
 from backend.core.dependencies.database import get_db as get_db_session
 from backend.core.dependencies.rbac import require_role
 from backend.core.dependencies.workspace import (
@@ -45,7 +45,14 @@ async def get_quota(
         pass
 
     user_role = Role.from_str(auth.role) if isinstance(auth.role, str) else auth.role
-    is_platform_admin = user_role == Role.PLATFORM_ADMIN
+    is_platform_admin = False
+    if user_role == Role.PLATFORM_ADMIN:
+        is_platform_admin = await is_verified_platform_admin(session, auth)
+        if not is_platform_admin:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: Platform administrator verification failed.",
+            )
 
     if ws_uuid:
         if not is_platform_admin:
@@ -93,7 +100,14 @@ async def update_quota(
         pass
 
     user_role = Role.from_str(auth.role) if isinstance(auth.role, str) else auth.role
-    is_platform_admin = user_role == Role.PLATFORM_ADMIN
+    is_platform_admin = False
+    if user_role == Role.PLATFORM_ADMIN:
+        is_platform_admin = await is_verified_platform_admin(session, auth)
+        if not is_platform_admin:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: Platform administrator verification failed.",
+            )
 
     if ws_uuid:
         if not is_platform_admin:

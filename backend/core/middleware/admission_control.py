@@ -151,11 +151,14 @@ class AdmissionControlMiddleware(BaseHTTPMiddleware):
         self.writer_ttl_seconds = writer_ttl_seconds
         self.heartbeat_interval_seconds = heartbeat_interval_seconds
 
-    @property
-    def redis(self) -> Redis[Any]:
+    async def _get_redis(self) -> Redis[Any] | None:
         if self._redis is not None:
             return self._redis
-        return get_redis_client()
+        import inspect
+        client = get_redis_client()
+        if inspect.isawaitable(client):
+            return await client
+        return client
 
     def _is_mutating_request(self, request: Request) -> bool:
         if request.method not in self.MUTATING_METHODS:
@@ -178,7 +181,11 @@ class AdmissionControlMiddleware(BaseHTTPMiddleware):
             -2: Recovery locked.
         """
         try:
-            res = await self.redis.eval(
+            redis = await self._get_redis()
+            if redis is None:
+                logger.error("Redis unavailable during mutation admission; failing closed")
+                return -1
+            res = await redis.eval(
                 ADMIT_MUTATION_SCRIPT,
                 4,
                 MAINTENANCE_MODE_KEY,
@@ -195,7 +202,10 @@ class AdmissionControlMiddleware(BaseHTTPMiddleware):
 
     async def _renew_writer(self, token: str) -> bool:
         try:
-            res = await self.redis.eval(
+            redis = await self._get_redis()
+            if redis is None:
+                return False
+            res = await redis.eval(
                 RENEW_MUTATION_SCRIPT,
                 1,
                 f"{WRITER_KEY_PREFIX}{token}",
@@ -208,7 +218,10 @@ class AdmissionControlMiddleware(BaseHTTPMiddleware):
 
     async def _release_writer(self, token: str) -> bool:
         try:
-            res = await self.redis.eval(
+            redis = await self._get_redis()
+            if redis is None:
+                return False
+            res = await redis.eval(
                 RELEASE_MUTATION_SCRIPT,
                 2,
                 f"{WRITER_KEY_PREFIX}{token}",

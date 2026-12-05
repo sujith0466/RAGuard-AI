@@ -43,12 +43,16 @@ export function NotificationBell() {
     if (!token) return
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const wsUrl = `${protocol}//${window.location.host}/api/v1/notifications/ws?token=${token}`
+    const wsUrl = `${protocol}//${window.location.host}/api/v1/notifications/ws`
 
     let ws: WebSocket | null = null
     try {
       ws = new WebSocket(wsUrl)
       wsRef.current = ws
+
+      ws.onopen = () => {
+        ws?.send(JSON.stringify({ type: 'auth', token }))
+      }
 
       ws.onmessage = (event) => {
         try {

@@ -110,17 +110,19 @@ class WorkspaceProvisioningGuardMiddleware(BaseHTTPMiddleware):
         if not is_route_covered(path, method):
             return await call_next(request)
 
-        # 1. Extract target workspace ID from request context, headers, or query params
+        # 1. Extract target workspace ID from verified context (or authenticated request headers / test mock)
         user_context = getattr(request.state, "user_context", None)
+        app_mock = getattr(request.app.state, "mock_workspace_provisioning_status", None)
         ws_id_str: str | None = None
         if user_context and getattr(user_context, "tenant_id", None):
             ws_id_str = str(user_context.tenant_id)
-        elif request.headers.get("X-Workspace-ID"):
-            ws_id_str = request.headers.get("X-Workspace-ID")
-        elif request.headers.get("X-Tenant-ID"):
-            ws_id_str = request.headers.get("X-Tenant-ID")
-        elif request.query_params.get("workspace_id"):
-            ws_id_str = request.query_params.get("workspace_id")
+        elif user_context is not None or request.headers.get("Authorization") or app_mock is not None:
+            if request.headers.get("X-Workspace-ID"):
+                ws_id_str = request.headers.get("X-Workspace-ID")
+            elif request.headers.get("X-Tenant-ID"):
+                ws_id_str = request.headers.get("X-Tenant-ID")
+            elif request.query_params.get("workspace_id"):
+                ws_id_str = request.query_params.get("workspace_id")
 
         if not ws_id_str:
             # Unauthenticated or workspace-less requests pass through to downstream auth guards (401/403)

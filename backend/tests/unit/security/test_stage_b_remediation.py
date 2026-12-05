@@ -198,12 +198,12 @@ async def test_sec_aud_01_02_retrieval_routes_enforce_auth_role_and_membership(m
             async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
                 assert (await client.request(method, path, **kwargs)).status_code == 403
 
-        # 4. Non-admin VIEWER on admin routes -> 403; on read routes -> 200
-        viewer = UserContext(id=uuid.uuid4(), email="v@test.com", role=Role.VIEWER.value, workspace_id=ws_id, tenant_id=str(ws_id))
-        app.dependency_overrides[get_current_user] = lambda: viewer
-        app.dependency_overrides[get_optional_user] = lambda: viewer
-        viewer_member = WorkspaceMember(id=uuid.uuid4(), workspace_id=ws_id, user_id=viewer.id, role="VIEWER", status=MemberStatus.ACTIVE.value, is_deleted=False)
-        with patch("backend.repositories.workspace_member.WorkspaceMemberRepository.get_membership", new_callable=AsyncMock, return_value=viewer_member):
+        # 4. Non-admin MEMBER on admin routes -> 403; on read routes -> 200
+        member = UserContext(id=uuid.uuid4(), email="m@test.com", role=Role.MEMBER.value, workspace_id=ws_id, tenant_id=str(ws_id))
+        app.dependency_overrides[get_current_user] = lambda: member
+        app.dependency_overrides[get_optional_user] = lambda: member
+        member_rec = WorkspaceMember(id=uuid.uuid4(), workspace_id=ws_id, user_id=member.id, role="MEMBER", status=MemberStatus.ACTIVE.value, is_deleted=False)
+        with patch("backend.repositories.workspace_member.WorkspaceMemberRepository.get_membership", new_callable=AsyncMock, return_value=member_rec):
             async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
                 resp = await client.request(method, path, **kwargs)
                 assert resp.status_code == (403 if is_admin_route else 200)
@@ -511,12 +511,12 @@ async def test_bl_rel_01_reliability_routes_enforce_auth_role_and_membership(met
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             assert (await client.request(method, path, **kwargs)).status_code == 403
 
-    # 5. Active VIEWER -> 403 on admin routes, 200 on read routes
-    viewer = UserContext(id=uuid.uuid4(), email="v@test.com", role=Role.VIEWER.value, workspace_id=ws_id, tenant_id=str(ws_id))
-    app.dependency_overrides[get_current_user] = lambda: viewer
-    app.dependency_overrides[get_optional_user] = lambda: viewer
-    viewer_mem = WorkspaceMember(id=uuid.uuid4(), workspace_id=ws_id, user_id=viewer.id, role="VIEWER", status=MemberStatus.ACTIVE.value, is_deleted=False)
-    with patch("backend.repositories.workspace_member.WorkspaceMemberRepository.get_membership", new_callable=AsyncMock, return_value=viewer_mem):
+    # 5. Active MEMBER -> 403 on admin routes, 200 on read routes
+    member = UserContext(id=uuid.uuid4(), email="m@test.com", role=Role.MEMBER.value, workspace_id=ws_id, tenant_id=str(ws_id))
+    app.dependency_overrides[get_current_user] = lambda: member
+    app.dependency_overrides[get_optional_user] = lambda: member
+    member_mem = WorkspaceMember(id=uuid.uuid4(), workspace_id=ws_id, user_id=member.id, role="MEMBER", status=MemberStatus.ACTIVE.value, is_deleted=False)
+    with patch("backend.repositories.workspace_member.WorkspaceMemberRepository.get_membership", new_callable=AsyncMock, return_value=member_mem):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             assert (await client.request(method, path, **kwargs)).status_code == (403 if is_admin_route else 200)
 

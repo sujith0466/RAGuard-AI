@@ -82,7 +82,7 @@ def restore_archived_document_vectors_job(self, document_id: str, version_id: st
                 from backend.document.models.document import Document
                 from backend.document.models.status import DocumentStatus
                 doc = await session.get(Document, uuid.UUID(document_id))
-                if doc and doc.status != DocumentStatus.READY.value:
+                if doc and str(doc.tenant_id) == str(tenant_id) and doc.status != DocumentStatus.READY.value:
                     doc.status = DocumentStatus.READY.value
                     await session.commit()
 

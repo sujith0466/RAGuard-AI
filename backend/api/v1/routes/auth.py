@@ -11,6 +11,7 @@ import uuid
 
 from fastapi import APIRouter, Body, Cookie, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
@@ -93,6 +94,7 @@ async def register(
     "/verify",
     response_model=SuccessResponse[dict],
     summary="Verify email address",
+    dependencies=[Depends(RateLimit("verify-email", 10, 300))],
 )
 async def verify_email(
     request: Request,
@@ -113,6 +115,7 @@ async def verify_email(
     "/resend-verification",
     response_model=SuccessResponse[dict],
     summary="Resend verification email",
+    dependencies=[Depends(RateLimit("resend-verification", 5, 3600))],
 )
 async def resend_verification(
     request: Request,
@@ -382,6 +385,7 @@ async def complete_password_reset(
     "/password/otp/reset",
     response_model=SuccessResponse[dict],
     summary="Reset password via OTP (legacy alias)",
+    dependencies=[Depends(RateLimit("password-otp-reset", 5, 300))],
 )
 async def reset_password_with_otp_legacy(
     request: Request,
@@ -475,6 +479,7 @@ async def change_password(
     response_model=SuccessResponse[dict],
     summary="Request security code for password change",
     description="Dispatches a 6-digit verification code to the authenticated user's email address.",
+    dependencies=[Depends(RateLimit("change-password-request-code", 5, 3600))],
 )
 async def request_change_password_code(
     request: Request,
@@ -496,6 +501,7 @@ async def request_change_password_code(
     response_model=SuccessResponse[ChangePasswordVerifyCodeResponse],
     summary="Verify security code for password change",
     description="Verifies the 6-digit security code and returns an ephemeral change token.",
+    dependencies=[Depends(RateLimit("change-password-verify-code", 5, 300))],
 )
 async def verify_change_password_code(
     request: Request,
@@ -714,7 +720,7 @@ async def demo_switch_role(
         )
 
     target_role = payload.target_role.strip().lower()
-    valid_roles = {"platform_admin", "owner", "admin", "member", "viewer"}
+    valid_roles = {"platform_admin", "owner", "admin", "member"}
     if target_role not in valid_roles:
         raise HTTPException(
             status_code=422,
@@ -731,6 +737,22 @@ async def demo_switch_role(
         resolved_ws = None
     else:
         resolved_ws = payload.workspace_id or current_user.tenant_id or current_user.workspace_id
+        if payload.workspace_id and str(payload.workspace_id) != str(current_user.tenant_id or ""):
+            from backend.models.entities.workspace_member import MemberStatus, WorkspaceMember
+            ws_uuid = uuid.UUID(str(payload.workspace_id))
+            mem_res = await db.execute(
+                select(WorkspaceMember.id).where(
+                    WorkspaceMember.workspace_id == ws_uuid,
+                    WorkspaceMember.user_id == current_user.id,
+                    WorkspaceMember.status == MemberStatus.ACTIVE.value,
+                    WorkspaceMember.is_deleted.is_(False),
+                )
+            )
+            if mem_res.scalar_one_or_none() is None:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Cannot simulate role for a workspace where the demo account has no active membership.",
+                )
 
     from backend.core.security.jwt import get_jwt_service
     jwt_service = get_jwt_service()

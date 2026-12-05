@@ -18,7 +18,7 @@ class TokenPayload(BaseModel):
     sub: str = Field(description="Subject: Supabase Auth user ID")
     email: str | None = Field(default=None, description="User email address if present")
     role: str = Field(
-        default="viewer", description="User role from JWT claims or metadata"
+        default="member", description="User role from JWT claims or metadata"
     )
     tenant_id: str | None = Field(default=None, description="Multi-tenant ID from JWT")
     workspace_id: str | None = Field(default=None, description="Workspace ID from JWT")
@@ -49,7 +49,7 @@ class UserContext(BaseModel):
     email: str = Field(description="User email address")
     display_name: str | None = Field(default=None, description="User display name")
     username: str | None = Field(default=None, description="User username")
-    role: Role = Field(default=Role.VIEWER, description="Assigned platform role")
+    role: Role = Field(default=Role.MEMBER, description="Assigned canonical role")
     is_active: bool = Field(default=True, description="Account active status")
     is_verified: bool = Field(default=True, description="Account email verification status")
     tenant_id: str | None = Field(default=None, description="Optional multi-tenant ID")

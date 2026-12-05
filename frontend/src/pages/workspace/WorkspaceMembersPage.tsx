@@ -26,7 +26,6 @@ import {
   Crown,
   Info,
   Shield,
-  Eye,
   RotateCw,
   Ban,
   ChevronDown,
@@ -99,13 +98,6 @@ const ROLE_DEFINITIONS = [
     icon: Users,
     color: 'text-sky-400 bg-sky-500/10 border-sky-500/25',
     description: 'Can query knowledge bases, execute chat sessions, and upload documents within quota limits.',
-  },
-  {
-    role: 'VIEWER',
-    title: 'Read-Only Viewer',
-    icon: Eye,
-    color: 'text-slate-400 bg-slate-500/10 border-slate-500/25',
-    description: 'Strict read-only access to documents, analytics, and session history without operational mutation rights.',
   },
 ]
 
@@ -742,33 +734,12 @@ export const WorkspaceMembersPage: React.FC = () => {
           </span>
         )
       case 'MEMBER':
+      default:
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-2xs font-mono font-medium bg-sky-500/10 text-sky-400 border border-sky-500/25">
             <Users className="h-3 w-3" />
             MEMBER
           </span>
-        )
-      case 'VIEWER':
-      default:
-        return (
-          <TooltipProvider>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span
-                  tabIndex={0}
-                  title="Legacy read-only access. New VIEWER assignments are deprecated."
-                  aria-label="VIEWER: Legacy read-only access. New VIEWER assignments are deprecated."
-                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-2xs font-mono font-medium bg-slate-500/10 text-slate-400 border border-slate-500/25 cursor-help"
-                >
-                  <Eye className="h-3 w-3" />
-                  VIEWER
-                </span>
-              </TooltipTrigger>
-              <TooltipContent>
-                <p>Legacy read-only access. New VIEWER assignments are deprecated.</p>
-              </TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
         )
     }
   }
@@ -1048,7 +1019,6 @@ export const WorkspaceMembersPage: React.FC = () => {
                 <option value="OWNER">Owner</option>
                 <option value="ADMIN">Admin</option>
                 <option value="MEMBER">Member</option>
-                <option value="VIEWER">Viewer</option>
               </select>
             </div>
 
@@ -1230,9 +1200,6 @@ export const WorkspaceMembersPage: React.FC = () => {
                                 title="Update member role"
                                 aria-label={`Role for ${displayName || email}`}
                               >
-                                {(member.role as string) === 'VIEWER' && (
-                                  <option value="VIEWER" disabled>VIEWER (Legacy)</option>
-                                )}
                                 {(isCurrentUserOwner || (isCurrentUserAdmin && member.role === 'MEMBER')) && (
                                   <option value="ADMIN">ADMIN</option>
                                 )}
@@ -1300,16 +1267,13 @@ export const WorkspaceMembersPage: React.FC = () => {
                                           onClick={() => setNominateModalMember(member)}
                                           disabled={
                                             Boolean(activeTransfer && activeTransfer.status === 'PENDING') ||
-                                            member.status !== 'ACTIVE' ||
-                                            (member.role as string) === 'VIEWER'
+                                            member.status !== 'ACTIVE'
                                           }
                                           title={
                                             activeTransfer && activeTransfer.status === 'PENDING'
                                               ? 'A pending ownership transfer already exists.'
                                               : member.status !== 'ACTIVE'
                                               ? 'Only active members can be nominated.'
-                                              : (member.role as string) === 'VIEWER'
-                                              ? 'VIEWER cannot be nominated for ownership.'
                                               : 'Transfer Workspace Ownership'
                                           }
                                           className="p-1.5 rounded-md text-muted-foreground hover:text-amber-500 hover:bg-muted transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
@@ -1326,10 +1290,6 @@ export const WorkspaceMembersPage: React.FC = () => {
                                     ) : member.status !== 'ACTIVE' ? (
                                       <TooltipContent>
                                         <p>Only active members can be nominated.</p>
-                                      </TooltipContent>
-                                    ) : (member.role as string) === 'VIEWER' ? (
-                                      <TooltipContent>
-                                        <p>VIEWER cannot be nominated for ownership.</p>
                                       </TooltipContent>
                                     ) : null}
                                   </Tooltip>

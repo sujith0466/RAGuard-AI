@@ -24,6 +24,7 @@ from backend.models.entities.feature_flag import (
 )
 from backend.models.entities.feature_flag_history import FeatureFlagHistory
 from backend.models.entities.feature_flag_workspace_rule import FeatureFlagWorkspaceRule
+from backend.models.entities.workspace_member import MemberStatus
 from backend.observability.metrics.prometheus import set_active_killswitches_count
 from backend.repositories.feature_flag import (
     FeatureFlagHistoryRepository,
@@ -109,8 +110,12 @@ class FeatureFlagManagementService:
         default_variant_json: dict[str, Any] | None = None,
         target_environments: str = "production,staging,development",
         change_reason: str = "Initial flag creation",
+        is_platform_admin: bool = False,
     ) -> FeatureFlag:
         """Create a new master feature flag."""
+        if not is_platform_admin:
+            raise WorkspaceUnauthorizedError("Platform administrator privileges required to create master feature flags.")
+
         clean_key = key.strip().lower()
         existing = await self.flag_repo.get_by_key(clean_key)
         if existing:
@@ -187,8 +192,12 @@ class FeatureFlagManagementService:
         default_variant_json: dict[str, Any] | None = None,
         target_environments: str | None = None,
         change_reason: str = "Updated feature flag configuration",
+        is_platform_admin: bool = False,
     ) -> FeatureFlag:
         """Update a master feature flag definition."""
+        if not is_platform_admin:
+            raise WorkspaceUnauthorizedError("Platform administrator privileges required to update master feature flags.")
+
         flag = await self.flag_repo.get_by_key_for_update(key)
         if not flag:
             raise ValueError(f"Feature flag '{key}' not found.")
@@ -254,8 +263,12 @@ class FeatureFlagManagementService:
         key: str,
         is_active: bool,
         reason: str = "Emergency kill switch toggle",
+        is_platform_admin: bool = False,
     ) -> FeatureFlag:
         """Instantly engage or disengage emergency kill switch."""
+        if not is_platform_admin:
+            raise WorkspaceUnauthorizedError("Platform administrator privileges required to toggle emergency killswitches.")
+
         flag = await self.flag_repo.get_by_key_for_update(key)
         if not flag:
             raise ValueError(f"Feature flag '{key}' not found.")
@@ -314,9 +327,13 @@ class FeatureFlagManagementService:
     ) -> FeatureFlagWorkspaceRule:
         """Configure or update a workspace-specific feature flag override rule."""
         if not is_platform_admin:
-            member = await self.member_repo.get_membership(workspace_id, actor_id)
-            if not member or member.role not in ["OWNER", "ADMIN"]:
-                raise WorkspaceUnauthorizedError("Only workspace OWNER or ADMIN can configure feature flags.")
+            member = await self.member_repo.get_membership(workspace_id, actor_id, include_suspended=False)
+            if (
+                not member
+                or member.status != MemberStatus.ACTIVE.value
+                or (member.role or "").strip().upper() not in ["OWNER", "ADMIN"]
+            ):
+                raise WorkspaceUnauthorizedError("Only active workspace OWNER or ADMIN can configure feature flags.")
 
         flag = await self.flag_repo.get_by_key(key)
         if not flag:
@@ -390,9 +407,13 @@ class FeatureFlagManagementService:
     ) -> None:
         """Delete a workspace override rule, reverting to global default."""
         if not is_platform_admin:
-            member = await self.member_repo.get_membership(workspace_id, actor_id)
-            if not member or member.role not in ["OWNER", "ADMIN"]:
-                raise WorkspaceUnauthorizedError("Only workspace OWNER or ADMIN can delete feature flag rules.")
+            member = await self.member_repo.get_membership(workspace_id, actor_id, include_suspended=False)
+            if (
+                not member
+                or member.status != MemberStatus.ACTIVE.value
+                or (member.role or "").strip().upper() not in ["OWNER", "ADMIN"]
+            ):
+                raise WorkspaceUnauthorizedError("Only active workspace OWNER or ADMIN can delete feature flag rules.")
 
         flag = await self.flag_repo.get_by_key(key)
         if not flag:
@@ -424,8 +445,12 @@ class FeatureFlagManagementService:
         flag_key: str,
         workspace_id: uuid.UUID | None = None,
         limit: int = 50,
+        is_platform_admin: bool = False,
     ) -> Sequence[FeatureFlagHistory]:
         """Fetch audit history records for a flag."""
+        if not is_platform_admin:
+            raise WorkspaceUnauthorizedError("Platform administrator privileges required to read global feature flag history.")
+
         flag = await self.flag_repo.get_by_key(flag_key)
         if not flag:
             raise ValueError(f"Feature flag '{flag_key}' not found.")

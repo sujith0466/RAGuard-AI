@@ -167,7 +167,7 @@ async def get_document_sync_status(
     document_id: uuid.UUID,
     request: Request,
     tenant_id: str = Depends(resolve_tenant),
-    current_user: UserContext = Depends(require_role(Role.VIEWER)),
+    current_user: UserContext = Depends(require_role(Role.MEMBER)),
     session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[list[VectorIndexMetadataDTO]]:
     """Fetch `VectorIndexMetadata` tracking records for a document within the active tenant namespace."""
@@ -192,7 +192,7 @@ async def get_document_sync_status(
 async def get_qdrant_health(
     request: Request,
     tenant_id: str = Depends(resolve_tenant),
-    current_user: UserContext = Depends(require_role(Role.VIEWER)),
+    current_user: UserContext = Depends(require_role(Role.MEMBER)),
     service: VectorStorageService = Depends(get_vector_service),
     session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[QdrantClusterHealthDTO]:
@@ -230,7 +230,7 @@ async def get_qdrant_health(
 async def list_tenant_collections(
     request: Request,
     tenant_id: str = Depends(resolve_tenant),
-    current_user: UserContext = Depends(require_role(Role.VIEWER)),
+    current_user: UserContext = Depends(require_role(Role.MEMBER)),
     service: VectorStorageService = Depends(get_vector_service),
     session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[list[CollectionDetailDTO]]:

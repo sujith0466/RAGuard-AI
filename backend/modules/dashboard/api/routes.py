@@ -1,3 +1,5 @@
+import uuid
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -5,6 +7,7 @@ from backend.api.v1.schemas.common import ResponseMetadata, SuccessResponse
 from backend.core.auth.context import UserContext
 from backend.core.dependencies.auth import get_current_user
 from backend.core.dependencies.database import get_db
+from backend.core.dependencies.workspace import require_workspace_admin_or_owner
 from backend.modules.dashboard.schemas.dashboard_dto import (
     AuditExportBundleDTO,
     AuditExportRequestDTO,
@@ -23,9 +26,34 @@ from backend.modules.dashboard.services.execution_intelligence_service import (
     ExecutionIntelligenceService,
 )
 
+async def require_dashboard_admin(
+    user: UserContext = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> UserContext:
+    """Enforce active DB OWNER/ADMIN membership for all Enterprise Dashboard routes."""
+    if not user.tenant_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Active workspace context required.",
+        )
+    try:
+        ws_id = uuid.UUID(str(user.tenant_id))
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid workspace identifier.",
+        ) from exc
+    await require_workspace_admin_or_owner(
+        workspace_id=ws_id,
+        current_user=user,
+        session=session,
+    )
+    return user
+
+
 # NOTE: This router is mounted at /dashboard by the v1 router.
 # The internal /v1 prefix was removed to align with the frontend client.
-router = APIRouter(prefix="", tags=["Dashboard"])
+router = APIRouter(prefix="", tags=["Dashboard"], dependencies=[Depends(require_dashboard_admin)])
 
 
 def get_dashboard_service(session: AsyncSession = Depends(get_db)) -> DashboardService:

@@ -11,6 +11,7 @@ import structlog
 
 from backend.cache.client import get_redis_client
 from backend.database.engine import get_session_factory
+from backend.database.rls import rls_context_scope
 from backend.document.models.document import Document
 from backend.document.storage import LocalStorageProvider
 from backend.models.entities.workspace import Workspace, WorkspaceStatus
@@ -247,7 +248,8 @@ def run_document_retention_sweep_task(self) -> dict:
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
 
-        return loop.run_until_complete(_run_document_retention_sweep())
+        with rls_context_scope(bypass=True):
+            return loop.run_until_complete(_run_document_retention_sweep())
     except Exception as exc:
         logger.error("Document retention sweep task failed: %s", exc)
         if self.request.retries >= self.max_retries:
@@ -279,7 +281,8 @@ def run_chat_retention_sweep_task(self) -> dict:
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
 
-        return loop.run_until_complete(_run_chat_retention_sweep())
+        with rls_context_scope(bypass=True):
+            return loop.run_until_complete(_run_chat_retention_sweep())
     except Exception as exc:
         logger.error("Chat retention sweep task failed: %s", exc)
         if self.request.retries >= self.max_retries:

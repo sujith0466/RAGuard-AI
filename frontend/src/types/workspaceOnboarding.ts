@@ -62,7 +62,7 @@ export interface JoinWorkspaceResponse {
  */
 export interface JoinCodeSettings {
   enabled: boolean;
-  default_role: 'MEMBER' | 'VIEWER';
+  default_role: 'MEMBER';
   require_approval: boolean;
   expires_at?: string | null;
   generated_at?: string | null;
@@ -74,7 +74,7 @@ export interface JoinCodeSettings {
 
 export interface JoinCodeSettingsPatchPayload {
   enabled?: boolean;
-  default_role?: 'MEMBER' | 'VIEWER';
+  default_role?: 'MEMBER';
   require_approval?: boolean;
   max_uses?: number | null;
   expires_in_days?: number | null;

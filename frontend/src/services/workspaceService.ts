@@ -187,7 +187,7 @@ class WorkspaceService {
     workspaceId: string,
     params?: {
       expires_in_days?: number;
-      default_role?: 'MEMBER' | 'VIEWER';
+      default_role?: 'MEMBER';
       require_approval?: boolean;
       max_uses?: number | null;
     }

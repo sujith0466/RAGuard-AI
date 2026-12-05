@@ -83,7 +83,14 @@ async def _require_doc_membership(
     """Verify active workspace membership (and admin/owner role if ``admin_only``) with fail-closed UUID validation."""
     user_role = Role.from_str(user.role) if isinstance(user.role, str) else user.role
     if user_role == Role.PLATFORM_ADMIN:
-        return
+        from backend.core.dependencies.auth import is_verified_platform_admin
+
+        if await is_verified_platform_admin(session, user):
+            return
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Platform administrator verification failed.",
+        )
     try:
         ws_uuid = uuid.UUID(str(tenant_id))
     except (ValueError, TypeError):
@@ -298,7 +305,7 @@ async def refresh_website_document(
 async def get_document_status(
     request: Request,
     document_id: uuid.UUID,
-    user: UserContext = Depends(require_role(Role.VIEWER)),
+    user: UserContext = Depends(require_role(Role.MEMBER)),
     session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[ProcessingStatusResponse]:
     """Retrieve processing status for a specific document."""
@@ -328,7 +335,7 @@ async def get_document_status(
 async def get_document_detail(
     request: Request,
     document_id: uuid.UUID,
-    user: UserContext = Depends(require_role(Role.VIEWER)),
+    user: UserContext = Depends(require_role(Role.MEMBER)),
     session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[DocumentDetailResponse]:
     """Retrieve detailed document metadata and manifest."""
@@ -364,7 +371,7 @@ def _format_content_disposition(filename: str) -> str:
 async def download_original_document(
     document_id: uuid.UUID,
     version_id: uuid.UUID | None = Query(None, description="Optional specific version ID to download"),
-    user: UserContext = Depends(require_role(Role.VIEWER)),
+    user: UserContext = Depends(require_role(Role.MEMBER)),
     session: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
     """Download original document file stream."""
@@ -402,7 +409,7 @@ async def download_original_document(
 async def download_extracted_text(
     document_id: uuid.UUID,
     version_id: uuid.UUID | None = Query(None, description="Optional specific version ID"),
-    user: UserContext = Depends(require_role(Role.VIEWER)),
+    user: UserContext = Depends(require_role(Role.MEMBER)),
     session: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
     """Download extracted text artifact stream."""
@@ -453,7 +460,7 @@ async def list_documents(
     q: str | None = Query(None, description="Search term across filename and original filename"),
     sort_by: str = Query("created_at", description="Sort field: created_at, filename, word_count, status, updated_at"),
     sort_order: str = Query("desc", description="Sort order: asc or desc"),
-    user: UserContext = Depends(require_role(Role.VIEWER)),
+    user: UserContext = Depends(require_role(Role.MEMBER)),
     session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[DocumentListResponse]:
     """List documents with pagination, search, and sorting."""

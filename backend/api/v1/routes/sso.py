@@ -16,8 +16,8 @@ from backend.services.sso_service import SSOService, SSOServiceError
 router = APIRouter(prefix="/workspaces/{workspace_slug}/idp", tags=["Workspace SSO"])
 
 from backend.core.auth.context import UserContext
-from backend.core.dependencies.rbac import require_role
-from backend.core.permissions.rbac import Role
+from backend.core.dependencies.auth import get_current_user
+from backend.core.dependencies.workspace import require_workspace_admin_or_owner
 from backend.repositories.workspace import WorkspaceRepository
 
 @router.post(
@@ -32,15 +32,20 @@ async def create_idp(
     payload: IdentityProviderCreateRequest,
     session: AsyncSession = Depends(get_db),
     dispatcher: EventDispatcher = Depends(get_dispatcher),
-    user_context: UserContext = Depends(require_role(Role.OWNER)),
+    user_context: UserContext = Depends(get_current_user),
 ) -> dict:
     repo = WorkspaceRepository(session)
     workspace = await repo.get_by_slug(workspace_slug)
     if not workspace:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
 
-    if str(user_context.tenant_id) != str(workspace.id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient workspace membership")
+    member = await require_workspace_admin_or_owner(
+        workspace_id=workspace.id,
+        current_user=user_context,
+        session=session,
+    )
+    if member is not None and (member.role or "").strip().upper() != "OWNER":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Workspace OWNER role required")
 
     service = SSOService(session, dispatcher)
     workspace_id = workspace.id
@@ -76,7 +81,7 @@ async def create_idp(
 async def list_idps(
     workspace_slug: str,
     session: AsyncSession = Depends(get_db),
-    user_context: UserContext = Depends(require_role(Role.ADMIN)),
+    user_context: UserContext = Depends(get_current_user),
 ) -> list[IdentityProviderResponse]:
     from sqlalchemy import select
 
@@ -87,8 +92,11 @@ async def list_idps(
     if not workspace:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
 
-    if str(user_context.tenant_id) != str(workspace.id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient workspace membership")
+    await require_workspace_admin_or_owner(
+        workspace_id=workspace.id,
+        current_user=user_context,
+        session=session,
+    )
 
     stmt = select(IdentityProvider).where(
         IdentityProvider.workspace_id == workspace.id,

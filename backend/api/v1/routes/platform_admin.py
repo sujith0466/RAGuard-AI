@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from backend.api.v1.schemas.common import PaginatedResponse, ResponseMetadata
 from backend.api.v1.schemas.owner_recovery import OwnerRecoveryRequest, OwnerRecoveryResponse
 from backend.core.auth.context import UserContext
-from backend.core.dependencies.auth import get_current_user
+from backend.core.dependencies.auth import get_current_user, require_platform_admin
 from backend.core.dependencies.database import get_db as get_db_session
 from backend.core.dependencies.rbac import require_role
 from backend.core.permissions.rbac import Role
@@ -38,7 +38,7 @@ class WorkspaceSummaryDTO(BaseModel):
 )
 async def list_all_workspaces(
     request: Request,
-    auth: Annotated[UserContext, Depends(require_role(Role.PLATFORM_ADMIN))],
+    auth: Annotated[UserContext, Depends(require_platform_admin())],
     session: Annotated[AsyncSession, Depends(get_db_session)],
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(50, ge=1, le=100, description="Items per page"),
@@ -54,7 +54,13 @@ async def list_all_workspaces(
             func.count(WorkspaceMember.id.distinct()).label("member_count"),
             func.count(QueryAnalyticsRecord.id.distinct()).label("total_queries"),
         )
-        .outerjoin(WorkspaceMember, Workspace.id == WorkspaceMember.workspace_id)
+        .outerjoin(
+            WorkspaceMember,
+            sa.and_(
+                Workspace.id == WorkspaceMember.workspace_id,
+                WorkspaceMember.is_deleted.is_(False),
+            ),
+        )
         .outerjoin(
             QueryAnalyticsRecord,
             func.cast(Workspace.id, sa.String) == QueryAnalyticsRecord.tenant_id
@@ -108,7 +114,7 @@ async def recover_ownerless_workspace(
     workspace_id: UUID,
     payload: OwnerRecoveryRequest,
     request: Request,
-    auth: Annotated[UserContext, Depends(require_role(Role.PLATFORM_ADMIN))],
+    auth: Annotated[UserContext, Depends(require_platform_admin())],
     session: Annotated[AsyncSession, Depends(get_db_session)],
 ):
     """Execute authenticated, audited owner recovery for an ownerless workspace."""

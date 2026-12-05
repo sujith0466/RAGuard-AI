@@ -92,7 +92,7 @@ async def execute_search(
     request_dto: SearchRequestDTO,
     request: Request,
     tenant_id: str = Depends(resolve_tenant),
-    current_user: UserContext = Depends(require_role(Role.VIEWER)),
+    current_user: UserContext = Depends(require_role(Role.MEMBER)),
     db: AsyncSession = Depends(get_db),
     correlation_id: str | None = Header(default=None, alias="X-Correlation-ID"),
     orchestrator: RetrievalOrchestrator = Depends(get_retrieval_orchestrator),
@@ -128,7 +128,7 @@ async def execute_sandbox(
     request_dto: SearchRequestDTO,
     request: Request,
     tenant_id: str = Depends(resolve_tenant),
-    current_user: UserContext = Depends(require_role(Role.VIEWER)),
+    current_user: UserContext = Depends(require_role(Role.MEMBER)),
     db: AsyncSession = Depends(get_db),
     correlation_id: str | None = Header(default=None, alias="X-Correlation-ID"),
     orchestrator: RetrievalOrchestrator = Depends(get_retrieval_orchestrator),
@@ -162,7 +162,7 @@ async def execute_sandbox(
 async def get_metrics(
     request: Request,
     tenant_id: str = Depends(resolve_tenant),
-    current_user: UserContext = Depends(require_role(Role.VIEWER)),
+    current_user: UserContext = Depends(require_role(Role.MEMBER)),
     db: AsyncSession = Depends(get_db),
     repo: RetrievalRepository = Depends(get_retrieval_repository),
 ) -> SuccessResponse[RetrievalMetricsDTO]:
@@ -190,7 +190,7 @@ async def get_history(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     tenant_id: str = Depends(resolve_tenant),
-    current_user: UserContext = Depends(require_role(Role.VIEWER)),
+    current_user: UserContext = Depends(require_role(Role.MEMBER)),
     db: AsyncSession = Depends(get_db),
     repo: RetrievalRepository = Depends(get_retrieval_repository),
 ) -> SuccessResponse[list[RetrievalQueryLogDTO]]:

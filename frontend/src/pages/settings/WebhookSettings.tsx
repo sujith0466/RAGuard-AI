@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { Card, Input, Label, Button, SectionHeader } from '@/components/common'
 import { useToast } from '@/hooks/useToast'
 import { useAuthStore } from '@/stores/authStore'
+import { apiClient } from '@/api/client'
 import { Webhook, Plus, Trash2, Loader2, Send, History, CheckCircle2, XCircle, Clock, ChevronDown, ChevronUp, Copy, Check } from 'lucide-react'
 import { format } from 'date-fns'
 
@@ -35,7 +36,6 @@ interface EventCategory {
 export function WebhookSettings() {
   const { toast } = useToast()
   const user = useAuthStore(s => s.user)
-  const token = useAuthStore(s => s.token)
   
   const [loading, setLoading] = useState(true)
   const [webhooks, setWebhooks] = useState<WebhookEndpoint[]>([])
@@ -69,12 +69,8 @@ export function WebhookSettings() {
   const loadWebhooks = async () => {
     if (!tenantId) return
     try {
-      const res = await fetch(`/api/v1/workspaces/${tenantId}/webhooks`, {
-        headers: { 'Authorization': `Bearer ${token}` }
-      })
-      if (!res.ok) throw new Error('Failed to load webhooks')
-      const data = await res.json()
-      setWebhooks(data)
+      const res = await apiClient.get(`/workspaces/${tenantId}/webhooks`)
+      setWebhooks(res.data)
     } catch (err) {
       toast({ title: 'Error', message: 'Failed to load webhooks', type: 'error' })
     } finally {
@@ -85,13 +81,8 @@ export function WebhookSettings() {
   const loadEventCatalog = async () => {
     if (!tenantId) return
     try {
-      const res = await fetch(`/api/v1/workspaces/${tenantId}/webhooks/events`, {
-        headers: { 'Authorization': `Bearer ${token}` }
-      })
-      if (res.ok) {
-        const data = await res.json()
-        setEventCategories(data)
-      }
+      const res = await apiClient.get(`/workspaces/${tenantId}/webhooks/events`)
+      setEventCategories(res.data)
     } catch {
       // Non-critical background failure fallback
     }
@@ -102,15 +93,10 @@ export function WebhookSettings() {
     setLoadingLogs(true)
     try {
       const url = whId
-        ? `/api/v1/workspaces/${tenantId}/webhooks/logs?webhook_id=${whId}&limit=20`
-        : `/api/v1/workspaces/${tenantId}/webhooks/logs?limit=20`
-      const res = await fetch(url, {
-        headers: { 'Authorization': `Bearer ${token}` }
-      })
-      if (res.ok) {
-        const data = await res.json()
-        setLogs(data.items || [])
-      }
+        ? `/workspaces/${tenantId}/webhooks/logs?webhook_id=${whId}&limit=20`
+        : `/workspaces/${tenantId}/webhooks/logs?limit=20`
+      const res = await apiClient.get(url)
+      setLogs(res.data.items || [])
     } catch {
       toast({ title: 'Notice', message: 'Could not fetch delivery logs', type: 'info' })
     } finally {
@@ -148,23 +134,13 @@ export function WebhookSettings() {
     setNewSecret(null)
     setCopiedSecret(false)
     try {
-      const res = await fetch(`/api/v1/workspaces/${tenantId}/webhooks`, {
-        method: 'POST',
-        headers: { 
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          endpoint_url: newUrl,
-          events: selectedEvents,
-          is_active: true
-        })
+      const res = await apiClient.post(`/workspaces/${tenantId}/webhooks`, {
+        endpoint_url: newUrl,
+        events: selectedEvents,
+        is_active: true,
       })
-      
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.detail || 'Failed to create webhook')
-      
-      setNewSecret(data.secret)
+
+      setNewSecret(res.data.secret)
       setNewUrl('')
       setSelectedEvents(['*'])
       setIsSelectAll(true)
@@ -180,12 +156,7 @@ export function WebhookSettings() {
   const handleSendTestPing = async (id: string) => {
     setTestingId(id)
     try {
-      const res = await fetch(`/api/v1/workspaces/${tenantId}/webhooks/${id}/test`, {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${token}` }
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.detail || 'Failed to dispatch test ping')
+      await apiClient.post(`/workspaces/${tenantId}/webhooks/${id}/test`)
       toast({ title: 'Dispatched', message: 'Test ping queued for HMAC delivery', type: 'success' })
       // Reload logs after 1.5 seconds
       setTimeout(() => loadDeliveryLogs(selectedWebhookId), 1500)
@@ -198,12 +169,8 @@ export function WebhookSettings() {
 
   const handleDelete = async (id: string) => {
     try {
-      const res = await fetch(`/api/v1/workspaces/${tenantId}/webhooks/${id}`, {
-        method: 'DELETE',
-        headers: { 'Authorization': `Bearer ${token}` }
-      })
-      if (!res.ok) throw new Error('Failed to delete webhook')
-      
+      await apiClient.delete(`/workspaces/${tenantId}/webhooks/${id}`)
+
       await loadWebhooks()
       if (selectedWebhookId === id) {
         setSelectedWebhookId(null)
@@ -217,16 +184,10 @@ export function WebhookSettings() {
 
   const toggleActive = async (id: string, currentStatus: boolean) => {
     try {
-      const res = await fetch(`/api/v1/workspaces/${tenantId}/webhooks/${id}`, {
-        method: 'PUT',
-        headers: { 
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ is_active: !currentStatus })
+      await apiClient.put(`/workspaces/${tenantId}/webhooks/${id}`, {
+        is_active: !currentStatus,
       })
-      if (!res.ok) throw new Error('Failed to update webhook')
-      
+
       await loadWebhooks()
       toast({ title: 'Updated', message: `Webhook ${!currentStatus ? 'enabled' : 'disabled'}`, type: 'info' })
     } catch (err) {

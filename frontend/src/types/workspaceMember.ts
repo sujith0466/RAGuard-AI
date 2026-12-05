@@ -6,8 +6,7 @@ export type MemberStatus = 'ACTIVE' | 'SUSPENDED' | 'LEFT';
 
 export type WorkspaceRole = 'OWNER' | 'ADMIN' | 'MEMBER';
 export type AssignableWorkspaceRole = 'ADMIN' | 'MEMBER';
-export type LegacyWorkspaceRole = 'VIEWER';
-export type AnyWorkspaceRole = WorkspaceRole | LegacyWorkspaceRole;
+export type AnyWorkspaceRole = WorkspaceRole;
 
 export interface WorkspaceMemberUser {
   id: string;

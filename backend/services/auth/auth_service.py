@@ -7,16 +7,23 @@ import datetime
 import hashlib
 from typing import Any
 
+from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
+from backend.cache.client import get_redis_client
 from backend.core.exceptions.auth import AuthenticationException
 from backend.core.security.jwt import get_jwt_service
 from backend.core.security.password import verify_password
+from backend.database.rls import apply_rls_context
 from backend.models.entities.user_session import UserSession
 from backend.repositories.implementations.user_repository import UserRepository
 
 logger = structlog.get_logger(__name__)
+
+_DUMMY_BCRYPT_HASH = "$2b$12$L9.C0k9L8g/V9V.Jg0Uq2OTL.Yw4O1n2X3V4Z5A6B7C8D9E0F1G2H"
+_MAX_LOGIN_FAILURES_PER_EMAIL = 10
+_LOGIN_LOCKOUT_SECONDS = 900
 
 
 class AuthService:
@@ -37,25 +44,69 @@ class AuthService:
             AuthenticationException: If credentials fail or account is inactive/unverified.
         """
         email_normalized = email.lower().strip()
+        fail_key = f"auth:login_fail:{email_normalized}"
+
+        redis = None
+        try:
+            import inspect
+            redis_candidate = get_redis_client()
+            redis = await redis_candidate if inspect.isawaitable(redis_candidate) else redis_candidate
+        except Exception:
+            redis = None
+
+        if redis is not None:
+            try:
+                fail_count = await redis.get(fail_key)
+                if fail_count is not None and int(fail_count) >= _MAX_LOGIN_FAILURES_PER_EMAIL:
+                    raise HTTPException(
+                        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                        detail="Too many failed login attempts. Please try again later.",
+                    )
+            except HTTPException:
+                raise
+            except Exception:
+                pass
+
+        async def _record_login_failure() -> None:
+            if redis is None:
+                return
+            try:
+                count = await redis.incr(fail_key)
+                if count == 1:
+                    await redis.expire(fail_key, _LOGIN_LOCKOUT_SECONDS)
+            except Exception:
+                pass
+
+        await apply_rls_context(self.session, bypass=True)
         user = await self.user_repo.get_by_email(email_normalized)
 
         # Generic failure message for all paths to prevent enumeration
         generic_error = "Invalid email or password"
 
         if not user:
-            # We must hash a dummy password to mitigate timing attacks against non-existent users
-            verify_password(plain_password, "$2b$12$L9.C0k9L8g/V9V.Jg0Uq2OTL.Yw4O1n2X3V4Z5A6B7C8D9E0F1G2H")
+            # Hash dummy password to mitigate timing attacks against non-existent users
+            verify_password(plain_password, _DUMMY_BCRYPT_HASH)
+            await _record_login_failure()
             logger.info("Login attempt for non-existent user", email=email_normalized)
             raise AuthenticationException(generic_error)
 
         if not user.hashed_password:
-            # Legacy users without passwords cannot log in via this flow
+            # SSO-only / passwordless accounts must still burn bcrypt time to prevent timing side-channel
+            verify_password(plain_password, _DUMMY_BCRYPT_HASH)
+            await _record_login_failure()
             logger.info("Login attempt for user without local password", user_id=str(user.id))
             raise AuthenticationException(generic_error)
 
         if not verify_password(plain_password, user.hashed_password):
+            await _record_login_failure()
             logger.info("Invalid password attempt", user_id=str(user.id))
             raise AuthenticationException(generic_error)
+
+        if redis is not None:
+            try:
+                await redis.delete(fail_key)
+            except Exception:
+                pass
 
         if not user.is_active:
             logger.warning("Login attempt on disabled account", user_id=str(user.id))
@@ -105,8 +156,9 @@ class AuthService:
         """
         from sqlalchemy import update
 
-        # Add JTI to Redis blocklist (F2.4)
+        # Add JTI to Redis blocklist (F2.4) and revoke all active user access tokens
         await self.jwt_service.revoke_token(jti, exp)
+        await self.jwt_service.revoke_user_tokens(str(user_id))
 
         # AUTH-012: Revoke ALL active sessions for this user on logout.
         # This is the correct production contract: logging out invalidates any refresh
@@ -140,6 +192,7 @@ class AuthService:
         from backend.models.entities.user import User
 
         incoming_hash = hashlib.sha256(raw_refresh_token.encode("utf-8")).hexdigest()
+        await apply_rls_context(self.session, bypass=True)
 
         # Find the session with row-level lock to prevent concurrent duplicate rotation
         stmt = (
@@ -165,6 +218,10 @@ class AuthService:
             )
             await self.session.execute(revoke_stmt)
             await self.session.commit()
+            try:
+                await self.jwt_service.revoke_user_tokens(str(session_entry.user_id))
+            except Exception as exc:
+                logger.warning("Failed to revoke user tokens on reuse detection", error=str(exc))
             raise AuthenticationException("Session terminated for security reasons. Please log in again.")
 
         if session_entry.expires_at < datetime.datetime.now(datetime.UTC):
@@ -173,7 +230,7 @@ class AuthService:
 
         # Fetch user
         user = await self.session.get(User, session_entry.user_id)
-        if not user or not user.is_active:
+        if not user or user.is_deleted or not user.is_active:
             raise AuthenticationException("Account disabled")
 
         # Check if user is in an active demo simulation session
@@ -264,6 +321,7 @@ class AuthService:
         from backend.models.entities.user import User
 
         email_normalized = email.lower().strip()
+        await apply_rls_context(self.session, bypass=True)
         user = await self.user_repo.get_by_email(email_normalized)
 
         if not user:
@@ -272,7 +330,7 @@ class AuthService:
                 email=email_normalized,
                 is_verified=True, # Trust OIDC email verification
                 verified_at=datetime.datetime.now(datetime.UTC),
-                role="viewer",
+                role="member",
                 is_active=True
             )
             self.session.add(user)

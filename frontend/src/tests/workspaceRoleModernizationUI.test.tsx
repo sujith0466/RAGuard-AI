@@ -337,14 +337,14 @@ describe('WP-9: Workspace Role & UI Dropdown Modernization', () => {
     expect(removeBtn).toBeInTheDocument()
   })
 
-  // ── 5. LEGACY VIEWER PRESERVATION ──────────────────────────────────────────
+  // ── 5. CANONICAL ROLE FALLBACK (NO VIEWER) ──────────────────────────────────
 
-  it('preserves and cleanly renders legacy VIEWER records with badge', async () => {
+  it('normalizes any non-canonical legacy role record to MEMBER and renders zero VIEWER badges', async () => {
     useAuthStore.setState({
       user: {
         id: 'u-viewer-legacy',
         email: 'legacy_viewer@example.com',
-        role: 'VIEWER',
+        role: 'MEMBER',
       } as any,
     })
 
@@ -357,18 +357,11 @@ describe('WP-9: Workspace Role & UI Dropdown Modernization', () => {
     const viewerRow = screen.getByText('Legacy Viewer').closest('tr')!
     expect(viewerRow).toBeInTheDocument()
 
-    // Renders the VIEWER badge
+    // Non-canonical role renders as MEMBER (VIEWER is completely removed)
     const roleCell = viewerRow.querySelectorAll('td')[2]
-    const badge = within(roleCell).getByText(/VIEWER/i)
+    const badge = within(roleCell).getByText(/^MEMBER$/i)
     expect(badge).toBeInTheDocument()
-
-    // T-66: Verify tooltip / deprecation text and accessible attributes
-    expect(badge.getAttribute('title')).toBe(
-      'Legacy read-only access. New VIEWER assignments are deprecated.'
-    )
-    expect(badge.getAttribute('aria-label')).toBe(
-      'VIEWER: Legacy read-only access. New VIEWER assignments are deprecated.'
-    )
+    expect(within(roleCell).queryByText(/VIEWER/i)).not.toBeInTheDocument()
   })
 
   // ── 6. PENDING INVITATIONS TAB PEER PROTECTION ─────────────────────────────

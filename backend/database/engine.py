@@ -9,7 +9,7 @@ from collections.abc import AsyncGenerator
 from typing import Any
 import weakref
 
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import (
 import structlog
 
 from backend.core.config import get_settings
+from backend.database.rls import apply_rls_context_to_sync_connection
 
 logger = structlog.get_logger(__name__)
 
@@ -71,8 +72,15 @@ def get_engine() -> AsyncEngine:
             }
         )
 
+    if settings.use_pgbouncer and "asyncpg" in url:
+        engine_kwargs["connect_args"] = {"statement_cache_size": 0}
+
     logger.info("Initializing SQLAlchemy AsyncEngine", url=url.split("@")[-1], loop_id=id(loop) if loop else 0, is_celery=is_celery)
     engine = create_async_engine(url, **engine_kwargs)
+
+    @event.listens_for(engine.sync_engine, "begin")
+    def _bind_rls_on_begin(conn: Any) -> None:
+        apply_rls_context_to_sync_connection(conn)
 
     if loop is not None:
         _state.engines[loop] = engine

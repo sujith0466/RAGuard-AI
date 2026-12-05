@@ -94,7 +94,7 @@ async def get_chunk_metrics(
     document_id: uuid.UUID | None = Query(
         default=None, description="Optional document ID filter"
     ),
-    user: UserContext = Depends(require_role(Role.VIEWER)),
+    user: UserContext = Depends(require_role(Role.MEMBER)),
     session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[ChunkMetricsDTO]:
     """Retrieve aggregate KPIs: total chunks, average character/token gauges, and strategy breakdown."""
@@ -206,7 +206,7 @@ async def list_document_chunks(
     strategy: str | None = Query(default=None, description="Filter by strategy used"),
     page: int = Query(default=1, ge=1, description="Page number (1-indexed)"),
     size: int = Query(default=50, ge=1, le=200, description="Page size"),
-    user: UserContext = Depends(require_role(Role.VIEWER)),
+    user: UserContext = Depends(require_role(Role.MEMBER)),
     session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[ChunkListResponse]:
     """Retrieve paginated chunks with sequence order, character gauges, and doubly-linked pointer IDs (`prev`/`next`)."""
@@ -236,7 +236,7 @@ async def list_document_chunks(
 async def get_chunk_detail(
     request: Request,
     chunk_id: uuid.UUID,
-    user: UserContext = Depends(require_role(Role.VIEWER)),
+    user: UserContext = Depends(require_role(Role.MEMBER)),
     session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[ChunkDetailResponse]:
     """Fetch deep inspection view of a chunk including raw content, section breadcrumbs, and parent/child graph pointers."""

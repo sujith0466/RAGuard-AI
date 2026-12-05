@@ -257,7 +257,7 @@ def test_missing_workspace_fails_closed_http_404():
         client = TestClient(app)
         res = client.post(
             "/api/v1/documents/upload",
-            headers={"X-Workspace-ID": str(ws_id)},
+            headers={"Authorization": "Bearer test-token", "X-Workspace-ID": str(ws_id)},
         )
         assert res.status_code == 404
         assert res.json()["error"]["code"] == "WORKSPACE_NOT_FOUND"
@@ -277,7 +277,7 @@ def test_infrastructure_failure_fails_closed_http_503():
         client = TestClient(app)
         res = client.post(
             "/api/v1/documents/upload",
-            headers={"X-Workspace-ID": str(ws_id)},
+            headers={"Authorization": "Bearer test-token", "X-Workspace-ID": str(ws_id)},
         )
         assert res.status_code == 503
         assert res.json()["error"]["code"] == "WORKSPACE_READINESS_UNAVAILABLE"

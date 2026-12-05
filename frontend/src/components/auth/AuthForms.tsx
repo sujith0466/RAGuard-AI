@@ -513,7 +513,7 @@ export function UserRegisterForm({ onSuccess, onFocusChange, onError }: BaseForm
     try {
       await registerAuth({
         ...data,
-        role: 'viewer',
+        role: 'member',
       })
       onSuccess()
     } catch (error: unknown) {

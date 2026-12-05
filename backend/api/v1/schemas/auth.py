@@ -3,10 +3,11 @@
 Defines response structures for `/api/v1/auth/me` and `/api/v1/auth/status`.
 """
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from backend.core.auth.context import UserContext
 from backend.core.permissions.rbac import Role
+from backend.core.security.password import validate_password_strength
 
 
 class AuthStatusResponse(BaseModel):
@@ -36,6 +37,11 @@ class ResetPasswordRequest(BaseModel):
     token: str
     new_password: str = Field(min_length=8)
 
+    @field_validator("new_password")
+    @classmethod
+    def validate_new_password_policy(cls, v: str) -> str:
+        return validate_password_strength(v)
+
 class VerifyOTPRequest(BaseModel):
     """Verify OTP request payload."""
     email: str
@@ -52,16 +58,31 @@ class PasswordResetCompleteRequest(BaseModel):
     reset_token: str
     new_password: str = Field(min_length=8)
 
+    @field_validator("new_password")
+    @classmethod
+    def validate_new_password_policy(cls, v: str) -> str:
+        return validate_password_strength(v)
+
 class ResetPasswordOTPRequest(BaseModel):
     """Reset password via OTP request payload."""
     email: str
     otp: str = Field(min_length=6, max_length=6)
     new_password: str = Field(min_length=8)
 
+    @field_validator("new_password")
+    @classmethod
+    def validate_new_password_policy(cls, v: str) -> str:
+        return validate_password_strength(v)
+
 class ChangePasswordRequest(BaseModel):
     """Authenticated password change request payload."""
     current_password: str = Field(min_length=1)
     new_password: str = Field(min_length=8)
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_new_password_policy(cls, v: str) -> str:
+        return validate_password_strength(v)
 
 class ChangePasswordVerifyCodeRequest(BaseModel):
     """Payload to verify 6-digit security code for authenticated password change."""
@@ -77,9 +98,14 @@ class ChangePasswordCompleteRequest(BaseModel):
     change_token: str = Field(min_length=1)
     new_password: str = Field(min_length=8)
 
+    @field_validator("new_password")
+    @classmethod
+    def validate_new_password_policy(cls, v: str) -> str:
+        return validate_password_strength(v)
+
 class DemoRoleSwitchRequest(BaseModel):
     """Request payload to switch demo role."""
-    target_role: str = Field(description="Target canonical role to simulate (platform_admin, owner, admin, member, viewer)")
+    target_role: str = Field(description="Target canonical role to simulate (platform_admin, owner, admin, member)")
     workspace_id: str | None = Field(default=None, description="Optional target workspace ID context")
 
 class DemoRoleSwitchResponse(BaseModel):

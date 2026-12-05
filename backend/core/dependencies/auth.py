@@ -43,6 +43,18 @@ async def get_current_user(
     """
     if not user_context:
         raise AuthenticationException("Authentication required")
+
+    from backend.database.rls import set_rls_context
+    role_val = user_context.role.value if hasattr(user_context.role, "value") else str(user_context.role)
+    is_pa = (
+        role_val.strip().lower() == Role.PLATFORM_ADMIN.value
+        and not getattr(user_context, "demo_simulated", False)
+    )
+    set_rls_context(
+        tenant_id=str(user_context.tenant_id) if user_context.tenant_id else "",
+        user_id=str(user_context.id),
+        is_platform_admin=is_pa,
+    )
     return user_context
 
 def require_active_user() -> Callable[..., Coroutine[Any, Any, User]]:
@@ -117,6 +129,54 @@ def require_role(*roles: Any) -> Callable[..., Coroutine[Any, Any, UserContext]]
             raise InsufficientRoleException("Insufficient permissions")
         return user_context
     return _role_guard
+
+
+async def verify_platform_admin_db(
+    session: AsyncSession,
+    user_context: UserContext,
+) -> User:
+    """Verify platform administrator authority against live PostgreSQL user state.
+
+    Rejects workspace-level roles (OWNER/ADMIN/MEMBER), demo-simulated sessions,
+    inactive/deleted users, and any user whose DB role is not 'platform_admin'.
+    """
+    user_role = Role.from_str(user_context.role) if isinstance(user_context.role, str) else user_context.role
+    if user_role != Role.PLATFORM_ADMIN:
+        raise InsufficientRoleException("Platform administrator privileges required")
+    if getattr(user_context, "demo_simulated", False):
+        raise InsufficientRoleException("Platform administrator actions are forbidden in demo simulation mode")
+
+    stmt = select(User).where(User.id == user_context.id, User.is_deleted.is_(False))
+    result = await session.execute(stmt)
+    user = result.scalar_one_or_none()
+    if not user or not user.is_active:
+        raise AuthenticationException("Account is inactive")
+    if (user.role or "").strip().lower() != Role.PLATFORM_ADMIN.value:
+        raise InsufficientRoleException("Platform administrator privileges required")
+    return user
+
+
+def require_platform_admin() -> Callable[..., Coroutine[Any, Any, UserContext]]:
+    """Dependency enforcing live DB-verified PLATFORM_ADMIN authority (non-simulated)."""
+    async def _platform_admin_guard(
+        user_context: UserContext = Depends(get_current_user),
+        session: AsyncSession = Depends(get_db),
+    ) -> UserContext:
+        await verify_platform_admin_db(session, user_context)
+        return user_context
+    return _platform_admin_guard
+
+
+async def is_verified_platform_admin(
+    session: AsyncSession,
+    user_context: UserContext,
+) -> bool:
+    """Return True only when caller is a non-simulated, DB-verified active PLATFORM_ADMIN."""
+    try:
+        await verify_platform_admin_db(session, user_context)
+        return True
+    except (AuthenticationException, InsufficientRoleException, ValueError):
+        return False
 
 
 from backend.core.permissions.registry import Permission, get_permission_registry

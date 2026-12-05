@@ -11,8 +11,9 @@ from backend.api.v1.schemas.users import (
     UserDeactivateResponse,
 )
 from backend.core.auth.context import UserContext
-from backend.core.dependencies.auth import get_current_user
+from backend.core.dependencies.auth import get_current_user, is_verified_platform_admin
 from backend.core.dependencies.database import get_db
+from backend.core.dependencies.rate_limit import RateLimit
 from backend.core.dependencies.storage import get_current_storage_provider
 from backend.core.dependencies.user import get_user_profile_service
 from backend.document.storage.base import StorageProvider
@@ -145,13 +146,34 @@ async def upload_avatar(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    if file.content_type not in ["image/jpeg", "image/png", "image/gif", "image/webp"]:
+    allowed_types = {
+        "image/jpeg": "jpg",
+        "image/png": "png",
+        "image/gif": "gif",
+        "image/webp": "webp",
+    }
+    if file.content_type not in allowed_types:
         raise HTTPException(status_code=400, detail="Invalid image format")
 
     max_size = 5 * 1024 * 1024
     content = await file.read(max_size + 1)
     if len(content) > max_size:
         raise HTTPException(status_code=413, detail="File too large (max 5MB)")
+
+    # Validate magic bytes and derive extension server-side (never trust client filename)
+    detected_ext: str | None = None
+    if content.startswith(b"\xff\xd8\xff"):
+        detected_ext = "jpg"
+    elif content.startswith(b"\x89PNG\r\n\x1a\n"):
+        detected_ext = "png"
+    elif content.startswith((b"GIF87a", b"GIF89a")):
+        detected_ext = "gif"
+    elif len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP":
+        detected_ext = "webp"
+
+    if detected_ext is None or detected_ext != allowed_types[file.content_type]:
+        raise HTTPException(status_code=400, detail="File content does not match declared image format")
+
     await file.seek(0)
 
     # If user already has an avatar, delete it
@@ -165,10 +187,9 @@ async def upload_avatar(
         except Exception:
             pass
 
-    # Upload new file
+    # Upload new file using server-derived extension
     import uuid
-    ext = file.filename.split(".")[-1] if "." in file.filename else "bin"
-    object_key = f"avatars/{current_user.id}/{uuid.uuid4().hex}.{ext}"
+    object_key = f"avatars/{current_user.id}/{uuid.uuid4().hex}.{detected_ext}"
     await storage.save_stream(file.file, object_key)
 
     user.avatar_url = f"/api/v1/storage/{object_key}"
@@ -210,7 +231,7 @@ async def export_my_data(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to compile user export data")
 
 
-@router.post("/me/deactivate")
+@router.post("/me/deactivate", dependencies=[Depends(RateLimit("deactivate-account", 5, 300))])
 async def deactivate_my_account(
     request: "UserDeactivateRequest",
     current_user: UserContext = Depends(get_current_user),
@@ -289,8 +310,7 @@ async def check_user_deletion_eligibility(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid user ID format")
 
     caller_uuid = uuid.UUID(str(current_user.id))
-    caller_role = getattr(current_user, "role", "") or ""
-    if caller_uuid != target_uuid and caller_role.lower() != "platform_admin":
+    if caller_uuid != target_uuid and not await is_verified_platform_admin(db, current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Cannot inspect deletion eligibility of another user",

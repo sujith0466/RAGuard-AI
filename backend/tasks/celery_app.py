@@ -201,7 +201,18 @@ def inject_task_trace_context(headers=None, body=None, **kwargs):
 
 @task_prerun.connect
 def extract_task_trace_context(task_id=None, task=None, *args, **kwargs):
-    """Extract W3C trace context and bind task metadata upon worker task execution."""
+    """Extract W3C trace context, bind task metadata, and establish isolated RLS context."""
+    from backend.database.rls import set_rls_context
+
+    # Always reset first so retries/worker reuse never inherit stale context
+    task_kwargs = kwargs.get("kwargs") or {}
+    tenant_val = (
+        task_kwargs.get("tenant_id")
+        or task_kwargs.get("tenant_id_str")
+        or task_kwargs.get("workspace_id")
+    )
+    set_rls_context(tenant_id=str(tenant_val) if tenant_val else "")
+
     if task and hasattr(task, "request") and task.request:
         headers = getattr(task.request, "headers", None) or {}
         try:
@@ -219,7 +230,10 @@ def extract_task_trace_context(task_id=None, task=None, *args, **kwargs):
 
 @task_postrun.connect
 def cleanup_task_trace_context(task_id=None, task=None, **kwargs):
-    """Clean up structlog contextvars after task finishes."""
+    """Clean up structlog and RLS contextvars after task finishes."""
+    from backend.database.rls import clear_rls_context
+
+    clear_rls_context()
     structlog.contextvars.clear_contextvars()
 
 

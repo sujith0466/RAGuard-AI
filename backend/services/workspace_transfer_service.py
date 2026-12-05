@@ -15,6 +15,9 @@ import uuid
 from fastapi import HTTPException, status
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+import structlog
+
+logger = structlog.get_logger(__name__)
 
 from backend.models.entities.notification import (
     Notification,
@@ -45,6 +48,25 @@ from backend.services.workspace.former_owner_departure_service import (
 
 class WorkspaceTransferService:
     """Service encapsulating workspace ownership transfer business logic and state machine."""
+
+    @staticmethod
+    async def _revoke_workspace_tokens(
+        workspace_id: uuid.UUID,
+        user_ids: list[uuid.UUID],
+    ) -> None:
+        """Invalidate active workspace JWTs post-commit on role/membership transitions."""
+        try:
+            from backend.core.security.jwt import get_jwt_service
+
+            jwt_service = get_jwt_service()
+            for uid in user_ids:
+                await jwt_service.revoke_user_workspace_tokens(str(uid), str(workspace_id))
+        except Exception as exc:
+            logger.warning(
+                "workspace_transfer_token_revocation_failed",
+                workspace_id=str(workspace_id),
+                error=str(exc),
+            )
 
     @staticmethod
     async def _get_db_now(session: AsyncSession) -> datetime:
@@ -430,6 +452,7 @@ class WorkspaceTransferService:
         )
         await session.commit()
         await session.refresh(transfer)
+        await self._revoke_workspace_tokens(workspace_id, [transfer.nominated_by_user_id, transfer.nominee_user_id])
         return transfer
 
     async def reject_transfer(
@@ -757,6 +780,7 @@ class WorkspaceTransferService:
             transfer.former_owner_choice_at = db_now
             transfer.decision_status = DecisionStatus.DECIDED_REMOVED.value
             transfer.decided_at = db_now
+            transfer.decided_by_user_id = current_user_id
             transfer.response_notes = notes
 
             if former_member:
@@ -822,7 +846,10 @@ class WorkspaceTransferService:
                 f"The former owner chose to remain in '{workspace.name}'. You may decide their role within 30 days of transfer acceptance.",
             )
 
-        await session.flush()
+        await session.commit()
+        await session.refresh(transfer)
+        if choice_clean == FormerOwnerChoice.LEAVE.value:
+            await self._revoke_workspace_tokens(workspace_id, [transfer.nominated_by_user_id])
         return transfer
 
     async def decide_former_owner_role(
@@ -1031,5 +1058,7 @@ class WorkspaceTransferService:
             .values(status=ReminderStatus.CANCELLED.value)
         )
 
-        await session.flush()
+        await session.commit()
+        await session.refresh(transfer)
+        await self._revoke_workspace_tokens(workspace_id, [transfer.nominated_by_user_id])
         return transfer

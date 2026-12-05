@@ -5,7 +5,7 @@ Represents users in the PostgreSQL database and links to Supabase Authentication
 
 import datetime
 
-from sqlalchemy import Boolean, DateTime, String
+from sqlalchemy import Boolean, DateTime, Index, String, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -16,12 +16,26 @@ class User(BaseModel):
     """User account entity linked to Supabase Auth identity."""
 
     __tablename__ = "users"
+    __table_args__ = (
+        Index(
+            "ix_users_email_active_unique",
+            "email",
+            unique=True,
+            postgresql_where=text("is_deleted IS FALSE"),
+        ),
+        Index(
+            "ix_users_username_active_unique",
+            "username",
+            unique=True,
+            postgresql_where=text("is_deleted IS FALSE AND username IS NOT NULL"),
+        ),
+    )
 
     email: Mapped[str] = mapped_column(
-        String(255), unique=True, index=True, nullable=False
+        String(255), index=True, nullable=False
     )
     username: Mapped[str | None] = mapped_column(
-        String(255), unique=True, index=True, nullable=True
+        String(255), index=True, nullable=True
     )
     display_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     avatar_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
@@ -32,7 +46,7 @@ class User(BaseModel):
     theme_preference: Mapped[str | None] = mapped_column(String(20), nullable=True, default="system")
     version: Mapped[int] = mapped_column(default=1, nullable=False, server_default="1")
 
-    role: Mapped[str] = mapped_column(String(50), default="viewer", nullable=False)
+    role: Mapped[str] = mapped_column(String(50), default="member", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     # F2.1 Registration Fields

@@ -193,14 +193,20 @@ async def get_workspace_management_service(
 
     return WorkspaceManagementService(workspace_repo, workspace_member_repo)
 
+from backend.core.events.dispatcher import EventDispatcher, get_dispatcher
 from backend.services.workspace.membership_service import WorkspaceMembershipService
 
 
 async def get_workspace_membership_service(
     member_repo: WorkspaceMemberRepository = Depends(get_workspace_member_repository),
     workspace_repo: WorkspaceRepository = Depends(get_workspace_repository),
+    event_dispatcher: EventDispatcher = Depends(get_dispatcher),
 ) -> WorkspaceMembershipService:
-    return WorkspaceMembershipService(member_repo=member_repo, workspace_repo=workspace_repo)
+    return WorkspaceMembershipService(
+        member_repo=member_repo,
+        workspace_repo=workspace_repo,
+        event_dispatcher=event_dispatcher,
+    )
 
 from backend.repositories.workspace_invitation import WorkspaceInvitationRepository
 from backend.services.email.provider import get_email_provider

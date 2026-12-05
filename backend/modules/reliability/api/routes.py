@@ -71,7 +71,7 @@ async def _authorize_reliability_access(
 async def execute_reliable_search_endpoint(
     options: SearchOptionsDTO,
     tenant_id: str = Depends(resolve_tenant),
-    current_user: UserContext = Depends(require_role(Role.VIEWER)),
+    current_user: UserContext = Depends(require_role(Role.MEMBER)),
     gateway: ReliabilityGateway = Depends(get_reliability_gateway),
     db: AsyncSession = Depends(get_db),
 ) -> ReliableRetrievalResultDTO:
@@ -152,7 +152,7 @@ async def force_reset_circuit_breaker_endpoint(
 )
 async def get_sla_summary_endpoint(
     tenant_id: str = Depends(resolve_tenant),
-    current_user: UserContext = Depends(require_role(Role.VIEWER)),
+    current_user: UserContext = Depends(require_role(Role.MEMBER)),
     repository: ReliabilityRepository = Depends(get_reliability_repository),
     db: AsyncSession = Depends(get_db),
 ) -> SLASummaryDTO:

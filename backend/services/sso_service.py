@@ -38,6 +38,8 @@ class SSOService:
         )
         self.session.add(idp)
         await self.session.flush()
+        await self.session.commit()
+        await self.session.refresh(idp)
 
         await self.dispatcher.dispatch("IDP_CREATED", {"idp_id": str(idp.id), "workspace_id": str(workspace_id)})
         return idp

@@ -116,7 +116,6 @@ ROLE_HIERARCHY: dict[Role, int] = {
     Role.ENGINEER: 70,
     Role.ANALYST: 60,
     Role.MEMBER: 50,
-    Role.VIEWER: 10,
     Role.PLATFORM_SUPPORT: 5,
     Role.PLATFORM_AUDITOR: 5,
 }
@@ -131,12 +130,15 @@ def evaluate_role_access(
     if is_suspended:
         return False
 
-    if isinstance(user_role, str):
-        user_role = Role.from_str(user_role)
+    try:
+        if isinstance(user_role, str):
+            user_role = Role.from_str(user_role)
 
-    parsed_allowed = [
-        Role.from_str(r) if isinstance(r, str) else r for r in allowed_roles
-    ]
+        parsed_allowed = [
+            Role.from_str(r) if isinstance(r, str) else r for r in allowed_roles
+        ]
+    except ValueError:
+        return False
 
     # Platform Admin exclusive isolation: if only PLATFORM_ADMIN is allowed, only PLATFORM_ADMIN can enter
     if Role.PLATFORM_ADMIN in parsed_allowed and len(parsed_allowed) == 1:
@@ -153,15 +155,6 @@ def evaluate_role_access(
     # Admin and Owner possess authority over standard workspace routes (never platform/diagnostic routes)
     platform_roles = {Role.PLATFORM_ADMIN, Role.PLATFORM_SUPPORT, Role.PLATFORM_AUDITOR}
     if user_role in (Role.ADMIN, Role.OWNER) and not any(r in platform_roles for r in parsed_allowed):
-        return True
-
-    # Viewer routes are accessible to all active workspace roles
-    if Role.VIEWER in parsed_allowed and user_role in (
-        Role.MEMBER,
-        Role.ENGINEER,
-        Role.ANALYST,
-        Role.VIEWER,
-    ):
         return True
 
     return user_role in parsed_allowed

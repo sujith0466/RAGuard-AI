@@ -5,8 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, status
 
 from backend.core.auth.context import UserContext
-from backend.core.dependencies.rbac import require_role
-from backend.core.permissions.rbac import Role
+from backend.core.dependencies.auth import require_platform_admin
 from backend.modules.security.schemas.security_dto import AuditEventDTO
 
 router = APIRouter(prefix="/security/v1", tags=["Security"])
@@ -20,7 +19,7 @@ router = APIRouter(prefix="/security/v1", tags=["Security"])
 )
 async def get_audit_logs(
     tenant_id: str,
-    auth: Annotated[UserContext, Depends(require_role(Role.PLATFORM_ADMIN))],
+    auth: Annotated[UserContext, Depends(require_platform_admin())],
 ) -> list[AuditEventDTO]:
     """Retrieve compliance audit events (Platform Admin only)."""
     return []

@@ -11,6 +11,7 @@ import structlog
 
 from backend.api.v1.schemas.registration import RegistrationRequest
 from backend.core.security.password import get_password_hash
+from backend.database.rls import apply_rls_context
 from backend.repositories.implementations.user_repository import UserRepository
 from backend.services.email.provider import get_email_provider
 
@@ -35,6 +36,7 @@ class RegistrationService:
             if a user already exists.
         """
         email_normalized = request.email.lower().strip()
+        await apply_rls_context(self.session, bypass=True)
 
         # 1. Check existing user
         exists = await self.user_repo.exists_by_email(email_normalized)

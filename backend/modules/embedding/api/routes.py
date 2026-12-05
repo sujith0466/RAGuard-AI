@@ -108,7 +108,7 @@ async def get_embedding_job(
     job_id: uuid.UUID,
     request: Request,
     tenant_id: str = Depends(resolve_tenant),
-    user: UserContext = Depends(require_role(Role.VIEWER)),
+    user: UserContext = Depends(require_role(Role.MEMBER)),
     service: EmbeddingService = Depends(get_embedding_service),
     session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[EmbeddingJobDTO]:
@@ -143,7 +143,7 @@ async def list_embedding_jobs(
     page: int = Query(default=1, ge=1, description="Page number (1-indexed)"),
     size: int = Query(default=20, ge=1, le=100, description="Page size"),
     tenant_id: str = Depends(resolve_tenant),
-    user: UserContext = Depends(require_role(Role.VIEWER)),
+    user: UserContext = Depends(require_role(Role.MEMBER)),
     service: EmbeddingService = Depends(get_embedding_service),
     session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[PaginatedJobResponse]:
@@ -175,7 +175,7 @@ async def list_embedding_jobs(
 async def get_embedding_metrics(
     request: Request,
     tenant_id: str = Depends(resolve_tenant),
-    user: UserContext = Depends(require_role(Role.VIEWER)),
+    user: UserContext = Depends(require_role(Role.MEMBER)),
     service: EmbeddingService = Depends(get_embedding_service),
     session: AsyncSession = Depends(get_db),
 ) -> SuccessResponse[EmbeddingMetricsDTO]:

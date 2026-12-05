@@ -37,6 +37,7 @@ import structlog
 from backend.core.auth.context import UserContext
 from backend.core.exceptions.auth import ExpiredTokenException, InvalidTokenException
 from backend.core.permissions.rbac import Role
+from backend.database.rls import reset_rls_context, set_rls_context
 
 logger = structlog.get_logger(__name__)
 
@@ -44,58 +45,76 @@ class JWTAuthenticationMiddleware(BaseHTTPMiddleware):
     """Enterprise JWT Middleware enforcing signature, expiry, and blocklist on all requests."""
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint):
-        token = extract_bearer_token(request)
-
-        if not token:
-            # 1. No Authorization header -> Continue request and set request.state.user_context = None
-            request.state.user_context = None
-            return await call_next(request)
-
-        # 2. & 3. Valid/Invalid Authorization header
+        rls_tok = set_rls_context()
         try:
-            from backend.core.security.jwt import get_jwt_service
-            jwt_service = get_jwt_service()
-            # This verifies signature, expiry, audience, issuer, and queries Redis blocklist
-            token_payload = await jwt_service.verify_token(token)
-            request.state.token_payload = token_payload
+            token = extract_bearer_token(request)
 
-            # Construct the user context from the verified payload to UserContext
-            effective_tenant_id = token_payload.workspace_id or token_payload.tenant_id
+            if not token:
+                # 1. No Authorization header -> Continue request with empty fail-closed RLSContext
+                request.state.user_context = None
+                return await call_next(request)
 
-            from backend.core.config import get_settings
-            app_settings = get_settings()
-            is_demo_eligible = bool(
-                app_settings.features.demo_role_switcher_enabled
-                and app_settings.features.demo_account_user_id
-                and str(token_payload.sub).strip().lower() == str(app_settings.features.demo_account_user_id).strip().lower()
-            )
+            # 2. & 3. Valid/Invalid Authorization header
+            try:
+                from backend.core.security.jwt import get_jwt_service
+                jwt_service = get_jwt_service()
+                # This verifies signature, expiry, audience, issuer, and queries Redis blocklist
+                token_payload = await jwt_service.verify_token(token)
+                request.state.token_payload = token_payload
 
-            request.state.user_context = UserContext(
-                id=uuid.UUID(token_payload.sub),
-                email=token_payload.email or "",
-                role=Role.from_str(token_payload.role),
-                is_active=True,
-                tenant_id=effective_tenant_id,
-                workspace_name=None,
-                demo_role_switcher_enabled=is_demo_eligible,
-                demo_simulated=token_payload.demo_simulated,
-            )
+                # Construct the user context from the verified payload to UserContext
+                effective_tenant_id = token_payload.workspace_id or token_payload.tenant_id
 
-        except ExpiredTokenException:
-            return JSONResponse(
-                status_code=401,
-                content={"success": False, "error": {"code": "EXPIRED_TOKEN", "message": "Authentication token has expired"}}
-            )
-        except InvalidTokenException as e:
-            return JSONResponse(
-                status_code=401,
-                content={"success": False, "error": {"code": "INVALID_TOKEN", "message": str(e)}}
-            )
-        except Exception as e:
-            logger.error("Unexpected error during JWT validation", error=str(e))
-            return JSONResponse(
-                status_code=401,
-                content={"success": False, "error": {"code": "UNAUTHORIZED", "message": "Authentication failed"}}
-            )
+                from backend.core.config import get_settings
+                app_settings = get_settings()
+                is_demo_eligible = bool(
+                    app_settings.features.demo_role_switcher_enabled
+                    and app_settings.features.demo_account_user_id
+                    and str(token_payload.sub).strip().lower() == str(app_settings.features.demo_account_user_id).strip().lower()
+                )
 
-        return await call_next(request)
+                try:
+                    parsed_role = Role.from_str(token_payload.role)
+                except ValueError as e:
+                    raise InvalidTokenException(f"Invalid or deprecated token role: {e!s}") from e
+
+                request.state.user_context = UserContext(
+                    id=uuid.UUID(token_payload.sub),
+                    email=token_payload.email or "",
+                    role=parsed_role,
+                    is_active=True,
+                    tenant_id=effective_tenant_id,
+                    workspace_name=None,
+                    demo_role_switcher_enabled=is_demo_eligible,
+                    demo_simulated=token_payload.demo_simulated,
+                )
+                is_pa = (
+                    parsed_role == Role.PLATFORM_ADMIN
+                    and not bool(token_payload.demo_simulated)
+                )
+                set_rls_context(
+                    tenant_id=str(effective_tenant_id) if effective_tenant_id else "",
+                    user_id=str(token_payload.sub),
+                    is_platform_admin=is_pa,
+                )
+
+            except ExpiredTokenException:
+                return JSONResponse(
+                    status_code=401,
+                    content={"success": False, "error": {"code": "EXPIRED_TOKEN", "message": "Authentication token has expired"}}
+                )
+            except InvalidTokenException as e:
+                return JSONResponse(
+                    status_code=401,
+                    content={"success": False, "error": {"code": "INVALID_TOKEN", "message": str(e)}}
+                )
+            except Exception as e:
+                logger.error("Unexpected error during JWT validation", error=str(e))
+                return JSONResponse(
+                    status_code=401,
+                    content={"success": False, "error": {"code": "UNAUTHORIZED", "message": "Authentication failed"}}
+                )
+
+            return await call_next(request)
+        finally:
+            reset_rls_context(rls_tok)

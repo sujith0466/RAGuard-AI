@@ -19,7 +19,7 @@ from backend.api.v1.schemas.workspace_settings import (
     get_default_workspace_settings,
 )
 from backend.models.entities.audit_log import AuditLog
-from backend.models.entities.workspace_member import WorkspaceRole
+from backend.models.entities.workspace_member import MemberStatus, WorkspaceRole
 from backend.models.entities.workspace_settings import WorkspaceSettings
 from backend.models.entities.workspace_settings_history import WorkspaceSettingsHistory
 from backend.repositories.workspace import WorkspaceRepository
@@ -244,9 +244,11 @@ class WorkspaceSettingsService:
         # 1. Authorization check
         actor_role = None
         if not is_platform_admin:
-            member = await self.member_repo.get_membership(workspace_id, user_id)
-            if not member:
+            member = await self.member_repo.get_membership(workspace_id, user_id, include_suspended=False)
+            if not member or member.status != MemberStatus.ACTIVE.value:
                 raise WorkspaceNotFoundError("Workspace not found or access denied.")
+            if (member.role or "").strip().upper() not in ("OWNER", "ADMIN"):
+                raise WorkspaceUnauthorizedError("Only workspace OWNER or ADMIN can view settings history.")
             actor_role = (member.role or "").strip().upper()
 
         # 2. Check Redis Cache
@@ -303,9 +305,11 @@ class WorkspaceSettingsService:
         # 1. Authorization check (Owner or Admin)
         member_role = None
         if not is_platform_admin:
-            member = await self.member_repo.get_membership(workspace_id, user_id)
-            if not member:
+            member = await self.member_repo.get_membership(workspace_id, user_id, include_suspended=False)
+            if not member or member.status != MemberStatus.ACTIVE.value:
                 raise WorkspaceNotFoundError("Workspace not found or access denied.")
+            if (member.role or "").strip().upper() not in ("OWNER", "ADMIN"):
+                raise WorkspaceUnauthorizedError("Only workspace OWNER or ADMIN can view settings history.")
             member_role = (member.role or "").strip().upper()
             if member_role not in ["OWNER", "ADMIN"]:
                 raise WorkspaceUnauthorizedError("Only workspace OWNER or ADMIN can modify settings.")
@@ -459,9 +463,11 @@ class WorkspaceSettingsService:
     ) -> WorkspaceSettings:
         """Reset settings (entire document or specific category) to defaults."""
         if not is_platform_admin:
-            member = await self.member_repo.get_membership(workspace_id, user_id)
-            if not member:
+            member = await self.member_repo.get_membership(workspace_id, user_id, include_suspended=False)
+            if not member or member.status != MemberStatus.ACTIVE.value:
                 raise WorkspaceNotFoundError("Workspace not found or access denied.")
+            if (member.role or "").strip().upper() not in ("OWNER", "ADMIN"):
+                raise WorkspaceUnauthorizedError("Only workspace OWNER or ADMIN can view settings history.")
             actor_role = (member.role or "").strip().upper()
             if actor_role not in ["OWNER", "ADMIN"]:
                 raise WorkspaceUnauthorizedError("Only workspace OWNER or ADMIN can reset settings.")
@@ -503,9 +509,9 @@ class WorkspaceSettingsService:
         """Import settings with optional dry_run validation."""
         # 1. Authorization check: Importing entire settings document is strictly restricted to OWNER (DEC-05)
         if not is_platform_admin:
-            member = await self.member_repo.get_membership(workspace_id, user_id)
+            member = await self.member_repo.get_membership(workspace_id, user_id, include_suspended=False)
             member_role = (member.role or "").strip().upper() if member else ""
-            if not member or member_role != "OWNER":
+            if not member or getattr(member, "status", None) != MemberStatus.ACTIVE.value or member_role != "OWNER":
                 raise WorkspaceUnauthorizedError("Only workspace OWNER can import settings.")
 
         # 2. Deep merge with defaults or existing
@@ -552,9 +558,11 @@ class WorkspaceSettingsService:
     ) -> list[WorkspaceSettingsHistory]:
         """Fetch history snapshots for workspace settings."""
         if not is_platform_admin:
-            member = await self.member_repo.get_membership(workspace_id, user_id)
-            if not member:
+            member = await self.member_repo.get_membership(workspace_id, user_id, include_suspended=False)
+            if not member or member.status != MemberStatus.ACTIVE.value:
                 raise WorkspaceNotFoundError("Workspace not found or access denied.")
+            if (member.role or "").strip().upper() not in ("OWNER", "ADMIN"):
+                raise WorkspaceUnauthorizedError("Only workspace OWNER or ADMIN can view settings history.")
 
         history = await self.history_repo.list_by_workspace_id(workspace_id, limit=limit)
         return list(history)
@@ -570,7 +578,14 @@ class WorkspaceSettingsService:
         is_platform_admin: bool = False,
     ) -> dict[str, Any]:
         """Fetch resolved branding with compiled CSS variables and Tailwind tokens."""
-        # Check preview draft in Redis first if preview is requested
+        # Always enforce workspace membership / platform-admin authorization BEFORE reading preview drafts
+        settings = await self.get_settings(
+            session=session,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            is_platform_admin=is_platform_admin,
+        )
+
         branding_dict: dict[str, Any] = {}
         is_preview_active = False
 
@@ -587,12 +602,6 @@ class WorkspaceSettingsService:
                 pass
 
         if not is_preview_active:
-            settings = await self.get_settings(
-                session=session,
-                workspace_id=workspace_id,
-                user_id=user_id,
-                is_platform_admin=is_platform_admin,
-            )
             branding_dict = settings.settings_json.get("branding", {})
             version = settings.version
             settings_hash = settings.settings_hash
@@ -629,9 +638,9 @@ class WorkspaceSettingsService:
     ) -> dict[str, Any]:
         """Stage a draft branding configuration in Redis without affecting production."""
         if not is_platform_admin:
-            member = await self.member_repo.get_membership(workspace_id, user_id)
+            member = await self.member_repo.get_membership(workspace_id, user_id, include_suspended=False)
             member_role = (member.role or "").strip().upper() if member else ""
-            if not member or member_role != WorkspaceRole.OWNER.value:
+            if not member or getattr(member, "status", None) != MemberStatus.ACTIVE.value or member_role != WorkspaceRole.OWNER.value:
                 raise WorkspaceUnauthorizedError("Only workspace OWNER can stage branding preview.")
 
         # Validate branding dictionary structure
@@ -676,9 +685,9 @@ class WorkspaceSettingsService:
     ) -> WorkspaceSettings:
         """Atomically commit branding settings and clear draft preview."""
         if not is_platform_admin:
-            member = await self.member_repo.get_membership(workspace_id, user_id)
+            member = await self.member_repo.get_membership(workspace_id, user_id, include_suspended=False)
             member_role = (member.role or "").strip().upper() if member else ""
-            if not member or member_role != WorkspaceRole.OWNER.value:
+            if not member or getattr(member, "status", None) != MemberStatus.ACTIVE.value or member_role != WorkspaceRole.OWNER.value:
                 raise WorkspaceUnauthorizedError("Only workspace OWNER can publish branding.")
 
         # 1. Update settings via patch_settings
@@ -729,9 +738,9 @@ class WorkspaceSettingsService:
     ) -> WorkspaceSettings:
         """Rollback branding configuration to a previous version from WorkspaceSettingsHistory."""
         if not is_platform_admin:
-            member = await self.member_repo.get_membership(workspace_id, user_id)
+            member = await self.member_repo.get_membership(workspace_id, user_id, include_suspended=False)
             member_role = (member.role or "").strip().upper() if member else ""
-            if not member or member_role != WorkspaceRole.OWNER.value:
+            if not member or getattr(member, "status", None) != MemberStatus.ACTIVE.value or member_role != WorkspaceRole.OWNER.value:
                 raise WorkspaceUnauthorizedError("Only workspace OWNER can rollback branding.")
 
         history_records = await self.history_repo.list_by_workspace_id(workspace_id, limit=100)
@@ -778,9 +787,11 @@ class WorkspaceSettingsService:
     ) -> dict[str, Any]:
         """Compute visual diff between two historical branding configurations."""
         if not is_platform_admin:
-            member = await self.member_repo.get_membership(workspace_id, user_id)
-            if not member:
+            member = await self.member_repo.get_membership(workspace_id, user_id, include_suspended=False)
+            if not member or member.status != MemberStatus.ACTIVE.value:
                 raise WorkspaceNotFoundError("Workspace not found or access denied.")
+            if (member.role or "").strip().upper() not in ("OWNER", "ADMIN"):
+                raise WorkspaceUnauthorizedError("Only workspace OWNER or ADMIN can view settings history.")
 
         history_records = await self.history_repo.list_by_workspace_id(workspace_id, limit=100)
         from_rec = next((h for h in history_records if h.version == from_version), None)

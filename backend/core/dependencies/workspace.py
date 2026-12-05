@@ -6,7 +6,7 @@ from fastapi import Depends, HTTPException, Path, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.core.auth.context import UserContext
-from backend.core.dependencies.auth import get_current_user
+from backend.core.dependencies.auth import get_current_user, is_verified_platform_admin
 from backend.core.dependencies.database import get_db
 from backend.core.permissions.rbac import Role
 from backend.models.entities.workspace import Workspace, WorkspaceStatus
@@ -36,7 +36,12 @@ async def get_workspace_member_or_raise(
     """
     user_role = Role.from_str(current_user.role) if isinstance(current_user.role, str) else current_user.role
     if user_role == Role.PLATFORM_ADMIN:
-        return None
+        if await is_verified_platform_admin(session, current_user):
+            return None
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Platform administrator verification failed.",
+        )
 
     repo = WorkspaceMemberRepository(session)
     member = await repo.get_membership(workspace_id=workspace_id, user_id=current_user.id, include_suspended=False)
@@ -60,7 +65,12 @@ async def require_workspace_admin_or_owner(
     """
     user_role = Role.from_str(current_user.role) if isinstance(current_user.role, str) else current_user.role
     if user_role == Role.PLATFORM_ADMIN:
-        return None
+        if await is_verified_platform_admin(session, current_user):
+            return None
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Platform administrator verification failed.",
+        )
 
     member = await get_workspace_member_or_raise(workspace_id, current_user, session)
     if member is None:

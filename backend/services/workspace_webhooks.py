@@ -156,13 +156,9 @@ class WorkspaceWebhookService:
         await self.session.commit()
 
     async def get_delivery_secret(self, webhook: WorkspaceWebhook) -> str:
-        """Retrieves and decrypts the shared secret for HMAC delivery signing with legacy fallback."""
+        """Retrieves and decrypts the shared secret for HMAC delivery signing (fails closed on crypto error)."""
         if webhook.encrypted_secret:
-            try:
-                return decrypt_webhook_secret(webhook.encrypted_secret)
-            except WebhookCryptoError as e:
-                # If decryption fails, check if legacy plaintext secret_hash exists
-                pass
+            return decrypt_webhook_secret(webhook.encrypted_secret)
 
         # Legacy fallback: secret was stored in secret_hash
         legacy_secret = webhook.secret_hash

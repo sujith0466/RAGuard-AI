@@ -15,7 +15,11 @@ import structlog
 
 from backend.cache.client import get_redis_client
 from backend.core.auth.context import TokenPayload
-from backend.core.exceptions.auth import ExpiredTokenException, InvalidTokenException
+from backend.core.exceptions.auth import (
+    AuthenticationException,
+    ExpiredTokenException,
+    InvalidTokenException,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -216,7 +220,7 @@ class JWTService:
             resolved_workspace_id = str(user.tenant_id)
 
         if not resolved_role:
-            resolved_role = getattr(user, "role", "viewer")
+            resolved_role = getattr(user, "role", "member")
 
         resolved_family_id = family_id or str(uuid.uuid4())
 
@@ -281,8 +285,13 @@ class JWTService:
             if not jti:
                 raise InvalidTokenException("Token lacks required 'jti' claim")
 
-            # Check Redis Blocklist (F2.4)
-            if self.redis:
+            # Check Redis Blocklist (F2.4) — fail closed in non-test environments
+            if not self.redis:
+                env_val = (os.getenv("APP_ENVIRONMENT") or os.getenv("ENVIRONMENT") or "development").strip().lower()
+                if env_val not in ("test", "testing"):
+                    logger.error("Redis revocation store unavailable; failing closed")
+                    raise AuthenticationException("Token revocation store unavailable")
+            else:
                 is_blocked = await self.redis.get(f"auth:blocklist:{jti}")
                 if is_blocked:
                     logger.warning("Revoked token usage", jti=jti)
@@ -295,16 +304,17 @@ class JWTService:
                     raise InvalidTokenException("Token revoked due to account status change")
 
                 # Check workspace-level session invalidation (F4.5, F4.6)
-                if workspace_id:
-                    invalid_before = await self.redis.get(f"auth:user:{sub}:workspace:{workspace_id}:invalid_before")
+                effective_ws = workspace_id or raw_claims.get("tenant_id")
+                if effective_ws:
+                    invalid_before = await self.redis.get(f"auth:user:{sub}:workspace:{effective_ws}:invalid_before")
                     if invalid_before and int(raw_claims.get("iat", 0)) < int(invalid_before):
-                        logger.warning("Revoked token usage (workspace permissions changed)", sub=sub, workspace=workspace_id)
+                        logger.warning("Revoked token usage (workspace permissions changed)", sub=sub, workspace=effective_ws)
                         raise InvalidTokenException("Token revoked due to workspace permission changes")
 
             return TokenPayload(
                 sub=sub,
                 email=raw_claims.get("email"),  # AUTH-009: read email claim from token payload
-                role=str(raw_claims.get("role", "viewer")),
+                role=str(raw_claims.get("role", "")),
                 tenant_id=raw_claims.get("tenant_id"),
                 workspace_id=workspace_id,
                 full_name=None,

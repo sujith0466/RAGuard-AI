@@ -26,6 +26,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.database.engine import get_session_factory
+from backend.database.rls import rls_context_scope
 from backend.models.entities.notification_outbox import NotificationOutbox
 from backend.models.entities.workspace_join_code import WorkspaceJoinCode
 
@@ -44,7 +45,8 @@ CHECKPOINTS = [
 )
 def evaluate_join_code_expirations_task():
     """Periodic task running every 15 minutes to evaluate join-code expiration warnings."""
-    return asyncio.run(_async_evaluate_join_code_expirations())
+    with rls_context_scope(bypass=True):
+        return asyncio.run(_async_evaluate_join_code_expirations())
 
 
 @shared_task(
@@ -53,7 +55,8 @@ def evaluate_join_code_expirations_task():
 )
 def dispatch_notification_outbox_task():
     """Periodic task running every minute to claim and dispatch outbox notifications."""
-    return asyncio.run(_async_dispatch_notification_outbox())
+    with rls_context_scope(bypass=True):
+        return asyncio.run(_async_dispatch_notification_outbox())
 
 
 async def _async_evaluate_join_code_expirations() -> dict:

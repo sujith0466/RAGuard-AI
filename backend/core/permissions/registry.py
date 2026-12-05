@@ -114,8 +114,8 @@ class PermissionRegistry:
         """Register baseline role-to-permission mappings across hierarchies."""
         all_perms: set[str] = {p.value for p in Permission}
 
-        # Viewer: Read-only access
-        viewer_perms: set[str] = {
+        # Base read + chat + RAG permissions for canonical MEMBER role
+        base_member_perms: set[str] = {
             Permission.READ_KNOWLEDGE.value,
             Permission.WORKSPACE_READ.value,
             Permission.SETTINGS_READ.value,
@@ -132,8 +132,8 @@ class PermissionRegistry:
             Permission.INVITATIONS_ACCEPT.value,
         }
 
-        # Member: Viewer + Document mutations + API key creation + RAG evaluation
-        member_perms: set[str] = set(viewer_perms) | {
+        # Member: Base read + Document mutations + API key creation + RAG evaluation
+        member_perms: set[str] = set(base_member_perms) | {
             Permission.WRITE_KNOWLEDGE.value,
             Permission.DOCUMENTS_CREATE.value,
             Permission.DOCUMENTS_UPDATE.value,
@@ -149,7 +149,7 @@ class PermissionRegistry:
         }
 
         # Engineer / Analyst mappings
-        analyst_perms: set[str] = set(viewer_perms) | {
+        analyst_perms: set[str] = set(base_member_perms) | {
             Permission.RAG_EVALUATION_READ.value,
             Permission.ANALYTICS_EXPORT.value,
             Permission.AUDIT_LOGS_READ.value,
@@ -214,8 +214,7 @@ class PermissionRegistry:
             Permission.VIEW_DETAILED_HEALTH.value,
         }
 
-        # Store compiled sets
-        self._role_permissions[Role.VIEWER] = viewer_perms
+        # Store compiled sets (VIEWER removed per canonical role governance)
         self._role_permissions[Role.ANALYST] = analyst_perms
         self._role_permissions[Role.MEMBER] = member_perms
         self._role_permissions[Role.ENGINEER] = engineer_perms

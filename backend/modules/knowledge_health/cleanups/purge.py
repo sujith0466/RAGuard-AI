@@ -9,6 +9,7 @@ Qdrant vector stores (`ADR-004`), preventing orphan vector pollution when deleti
 import time
 from uuid import UUID
 
+from fastapi import HTTPException, status
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
@@ -51,20 +52,33 @@ class PurgeOrchestrator:
         log = logger.bind(tenant_id=tenant_id, document_id=str(document_id))
         log.info("Initiating two-phase document purge (`ADR-M6-001`)")
 
-        # 1. Verify and mark Document row in PostgreSQL
+        # 1. Verify and mark Document row in PostgreSQL (fail closed on missing/cross-tenant)
+        if not tenant_id or tenant_id == "None":
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Document not found.",
+            )
+
         stmt = select(Document).where(
             Document.id == document_id, Document.tenant_id == tenant_id
         )
         doc = (await self.session.execute(stmt)).scalar_one_or_none()
+        if not doc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Document not found.",
+            )
 
-        if doc:
-            doc.status = DocumentStatus.DELETED
-            doc.is_deleted = True
-            await self.session.flush()
+        doc.status = DocumentStatus.DELETED
+        doc.is_deleted = True
+        await self.session.flush()
 
-        # Mark versions and chunks as soft-deleted initially
+        # Mark tenant-owned versions and chunks as soft-deleted initially
+        owned_doc_subquery = select(Document.id).where(
+            Document.id == document_id, Document.tenant_id == tenant_id
+        )
         ver_stmt = select(DocumentVersion).where(
-            DocumentVersion.document_id == document_id
+            DocumentVersion.document_id.in_(owned_doc_subquery)
         )
         versions = (await self.session.execute(ver_stmt)).scalars().all()
         for v in versions:
@@ -83,7 +97,7 @@ class PurgeOrchestrator:
         # 2. Immediately attempt Phase 2 hard purge
         try:
             summary = await self.finalize_hard_purge(
-                document_id, tenant_id, start_time=start_time
+                document_id, tenant_id, start_time=start_time, _verified_owner=True
             )
             return summary
         except Exception as exc:
@@ -102,10 +116,27 @@ class PurgeOrchestrator:
         document_id: UUID,
         tenant_id: str,
         start_time: float | None = None,
+        _verified_owner: bool = False,
     ) -> PurgeSummaryDTO:
         """Phase 2: Purge vector points from Qdrant and execute CASCADE hard deletion from PostgreSQL."""
         t0 = start_time or time.perf_counter()
         log = logger.bind(tenant_id=tenant_id, document_id=str(document_id))
+
+        if not tenant_id or tenant_id == "None":
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Document not found.",
+            )
+
+        if not _verified_owner:
+            owner_stmt = select(Document.id).where(
+                Document.id == document_id, Document.tenant_id == tenant_id
+            )
+            if (await self.session.execute(owner_stmt)).scalar_one_or_none() is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Document not found.",
+                )
 
         # 1. Delete Qdrant vector points
         points_deleted = 0
@@ -146,8 +177,13 @@ class PurgeOrchestrator:
                 DocumentChunk.tenant_id == tenant_id,
             )
         )
+        owned_doc_subquery = select(Document.id).where(
+            Document.id == document_id, Document.tenant_id == tenant_id
+        )
         await self.session.execute(
-            delete(DocumentVersion).where(DocumentVersion.document_id == document_id)
+            delete(DocumentVersion).where(
+                DocumentVersion.document_id.in_(owned_doc_subquery)
+            )
         )
         await self.session.execute(
             delete(Document).where(

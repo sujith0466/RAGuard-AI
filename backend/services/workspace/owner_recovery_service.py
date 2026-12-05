@@ -192,6 +192,19 @@ class OwnerRecoveryService:
             await self.session.flush()
             await self.session.commit()
 
+            try:
+                from backend.core.security.jwt import get_jwt_service
+                await get_jwt_service().revoke_user_workspace_tokens(
+                    str(request.target_user_id), str(workspace_id)
+                )
+            except Exception as rev_exc:
+                logger.warning(
+                    "owner_recovery_token_revocation_failed",
+                    workspace_id=str(workspace_id),
+                    target_user_id=str(request.target_user_id),
+                    error=str(rev_exc),
+                )
+
             logger.info(
                 "workspace_owner_recovered",
                 workspace_id=str(workspace_id),

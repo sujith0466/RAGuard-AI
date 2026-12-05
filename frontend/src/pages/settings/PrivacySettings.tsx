@@ -2,12 +2,12 @@ import { useState } from 'react'
 import { Card, Button, Input, Label, SectionHeader } from '@/components/common'
 import { useToast } from '@/hooks/useToast'
 import { useAuthStore } from '@/stores/authStore'
+import { apiClient } from '@/api/client'
 import { Lock, Download, ShieldAlert, KeyRound, CheckCircle2 } from 'lucide-react'
 import * as Dialog from '@radix-ui/react-dialog'
 
 export function PrivacySettings() {
   const { toast } = useToast()
-  const token = useAuthStore(s => s.token)
   const clearAuth = useAuthStore(s => s.clearAuth)
 
   const [exporting, setExporting] = useState(false)
@@ -22,20 +22,8 @@ export function PrivacySettings() {
   const handleExportData = async () => {
     setExporting(true)
     try {
-      const res = await fetch('/api/v1/users/me/export', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-      })
-
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => ({}))
-        throw new Error(errorData.detail || 'Failed to generate user data archive')
-      }
-
-      const exportData = await res.json()
+      const res = await apiClient.post('/users/me/export')
+      const exportData = res.data
       const dataStr = JSON.stringify(exportData, null, 2)
       const dataBlob = new Blob([dataStr], { type: 'application/json;charset=utf-8' })
       const downloadUrl = URL.createObjectURL(dataBlob)
@@ -75,23 +63,10 @@ export function PrivacySettings() {
     setErrorMessage(null)
 
     try {
-      const res = await fetch('/api/v1/users/me/deactivate', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          password: password || null,
-          confirmation_text: confirmationInput.trim().toUpperCase(),
-        }),
+      await apiClient.post('/users/me/deactivate', {
+        password: password || null,
+        confirmation_text: confirmationInput.trim().toUpperCase(),
       })
-
-      const data = await res.json().catch(() => ({}))
-
-      if (!res.ok) {
-        throw new Error(data.detail || 'Failed to deactivate account')
-      }
 
       toast({
         title: 'Account Deactivated',
@@ -104,7 +79,7 @@ export function PrivacySettings() {
       // Purge client authentication state and redirect to login
       setTimeout(() => {
         clearAuth()
-        window.location.href = '/login?reason=account_deactivated'
+        window.location.href = '/auth/login?reason=account_deactivated'
       }, 1000)
     } catch (error: any) {
       setErrorMessage(error.message)

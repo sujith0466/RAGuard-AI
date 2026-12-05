@@ -7,7 +7,7 @@ from pydantic_settings import BaseSettings
 import os
 
 def get_default_cors() -> str:
-    if os.getenv("ENVIRONMENT", "development").lower() == "production":
+    if (os.getenv("APP_ENVIRONMENT") or os.getenv("ENVIRONMENT") or "development").strip().lower() in ("production", "prod", "staging"):
         return os.getenv("FRONTEND_URL", "http://localhost:5173")
     return "http://localhost:5173,http://localhost:3000"
 
@@ -92,8 +92,8 @@ class SecuritySettings(BaseSettings):
     def cookie_secure(self) -> bool:
         if self.cookie_secure_override is not None:
             return self.cookie_secure_override
-        env = os.getenv("ENVIRONMENT", "development").lower()
-        return env in ("production", "staging")
+        env = (os.getenv("APP_ENVIRONMENT") or os.getenv("ENVIRONMENT") or "development").strip().lower()
+        return env in ("production", "prod", "staging")
 
     @property
     def allowed_jwt_algorithms(self) -> list[str]:

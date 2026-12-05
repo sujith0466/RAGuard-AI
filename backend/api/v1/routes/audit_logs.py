@@ -102,7 +102,20 @@ async def list_audit_logs(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Tenant ID is required in the user context to fetch audit logs.",
             )
-        tenant_id = UUID(auth.tenant_id)
+        try:
+            tenant_id = UUID(str(auth.tenant_id))
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid tenant ID in user context.",
+            ) from exc
+        from backend.core.dependencies.workspace import require_workspace_admin_or_owner
+
+        await require_workspace_admin_or_owner(
+            workspace_id=tenant_id,
+            current_user=auth,
+            session=session,
+        )
     else:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

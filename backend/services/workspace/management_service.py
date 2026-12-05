@@ -282,9 +282,12 @@ class WorkspaceManagementService:
         expected_updated_at: datetime,
         confirmation_name: str,
         reason_code: str,
-        reason_text: str | None = None
+        reason_text: str | None = None,
+        is_platform_admin: bool = False,
     ) -> Workspace:
         """Suspend a workspace by Platform Admin."""
+        if not is_platform_admin:
+            raise WorkspaceUnauthorizedError("Platform administrator privileges required to suspend a workspace.")
         # 1. Get Workspace
         workspace = await self.workspace_repo.get_by_id(workspace_id)
         if not workspace:
@@ -354,9 +357,12 @@ class WorkspaceManagementService:
         admin_id: uuid.UUID,
         admin_email: str,
         expected_updated_at: datetime,
-        reason_text: str | None = None
+        reason_text: str | None = None,
+        is_platform_admin: bool = False,
     ) -> Workspace:
         """Unsuspend a workspace by Platform Admin."""
+        if not is_platform_admin:
+            raise WorkspaceUnauthorizedError("Platform administrator privileges required to unsuspend a workspace.")
         # 1. Get Workspace
         workspace = await self.workspace_repo.get_by_id(workspace_id)
         if not workspace:
@@ -654,10 +660,17 @@ class WorkspaceManagementService:
 
         # Step 5c: Redis cache cleanup
         try:
+            import inspect
             from backend.cache.client import get_redis_client
-            redis = get_redis_client()
-            if hasattr(redis, "delete_pattern"):
-                await redis.delete_pattern(f"workspace:{workspace_id}:*")
+            redis_candidate = get_redis_client()
+            redis = await redis_candidate if inspect.isawaitable(redis_candidate) else redis_candidate
+            if redis is not None:
+                if hasattr(redis, "delete_pattern"):
+                    await redis.delete_pattern(f"workspace:{workspace_id}:*")
+                elif hasattr(redis, "scan_iter"):
+                    keys = [k async for k in redis.scan_iter(match=f"workspace:{workspace_id}:*")]
+                    if keys:
+                        await redis.delete(*keys)
         except Exception:
             from backend.observability.metrics.prometheus import record_workspace_cleanup_failure
             record_workspace_cleanup_failure(stage="redis")
